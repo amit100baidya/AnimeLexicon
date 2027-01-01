@@ -1,9 +1,11 @@
 "use client";
-import React from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Home, Compass, Users, Bell, User } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useAuth } from "@/lib/auth";
+import { notificationsApi } from "@/lib/api";
 
 const MOBILE_NAV = [
   { href: "/", label: "Home", icon: Home },
@@ -15,6 +17,25 @@ const MOBILE_NAV = [
 
 export function BottomNav() {
   const pathname = usePathname();
+  const { token } = useAuth();
+  const [unreadCount, setUnreadCount] = useState(0);
+
+  useEffect(() => {
+    if (!token) {
+      setUnreadCount(0);
+      return;
+    }
+    let active = true;
+    notificationsApi
+      .getAll(token)
+      .then((res) => {
+        if (active && res) setUnreadCount(res.filter((n) => !n.is_read).length);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [token, pathname]);
 
   return (
     <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-50 glass-strong border-t border-[var(--border)] px-2 py-2 shadow-2xl">
@@ -36,7 +57,7 @@ export function BottomNav() {
             >
               <Icon className="w-5 h-5" />
               <span className="text-[10px] tracking-tight">{tab.label}</span>
-              {tab.badge && (
+              {tab.badge && unreadCount > 0 && (
                 <span className="absolute top-1 right-3 w-2 h-2 rounded-full bg-[var(--primary)] animate-pulse" />
               )}
             </Link>

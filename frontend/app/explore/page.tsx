@@ -1,7 +1,7 @@
 "use client";
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, Suspense } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { motion } from "framer-motion";
 import {
   Compass,
@@ -44,12 +44,25 @@ const GENRES_LIST = [
   "Psychological",
 ];
 
-export default function ExplorePage() {
+function ExploreContent() {
   const { user, token } = useAuth();
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const genreParam = searchParams.get("genre") || "All";
+  const typeParam = searchParams.get("type") || "";
   const [savedIds, setSavedIds] = useState<Set<number>>(new Set());
   const [activeTab, setActiveTab] = useState<"trending" | "popular" | "top_rated" | "seasonal">("trending");
-  const [selectedGenre, setSelectedGenre] = useState("All");
+  const [selectedGenre, setSelectedGenre] = useState(
+    GENRES_LIST.includes(genreParam) ? genreParam : genreParam !== "All" ? genreParam : "All"
+  );
+  const [selectedType, setSelectedType] = useState(typeParam);
+
+  useEffect(() => {
+    const g = searchParams.get("genre") || "All";
+    const t = searchParams.get("type") || "";
+    setSelectedGenre(g);
+    setSelectedType(t);
+  }, [searchParams]);
 
   useEffect(() => {
     if (!token || !user) {
@@ -124,6 +137,7 @@ export default function ExplorePage() {
     if (activeTab === "popular") params.sort_by = "members";
     if (activeTab === "trending") params.sort_by = "trending";
     if (selectedGenre !== "All") params.genre = selectedGenre;
+    if (selectedType) params.type = selectedType;
 
     try {
       const res = await animeApi.search(params);
@@ -137,9 +151,9 @@ export default function ExplorePage() {
     } catch {
       if (!isLoadMore) {
         setAnimeList([
-          { anime_id: 16498, name: "Attack on Titan: The Final Season", score: 9.8, genres: "Action, Fantasy", episodes: 28, status: "Finished Airing", image_url: "https://media.kitsu.app/anime/poster_images/7442/medium.jpg" },
-          { anime_id: 40748, name: "Jujutsu Kaisen Season 2", score: 9.6, genres: "Action, Supernatural", episodes: 24, status: "Finished Airing", image_url: "https://media.kitsu.app/anime/poster_images/45618/medium.jpg" },
-          { anime_id: 42203, name: "Cyberpunk: Edgerunners", score: 9.7, genres: "Sci-Fi, Action", episodes: 10, status: "Finished Airing", image_url: "https://media.kitsu.app/anime/poster_images/43275/medium.jpg" },
+          { anime_id: 7442, name: "Attack on Titan", score: 8.5, genres: "Action, Fantasy", episodes: 25, status: "Finished Airing", image_url: "https://media.kitsu.app/anime/poster_images/7442/large.jpg" },
+          { anime_id: 45857, name: "Jujutsu Kaisen Season 2", score: 8.7, genres: "Action, Supernatural", episodes: 23, status: "Finished Airing", image_url: "https://media.kitsu.app/anime/poster_images/45857/large.jpg" },
+          { anime_id: 43248, name: "Cyberpunk: Edgerunners", score: 8.6, genres: "Sci-Fi, Action", episodes: 10, status: "Finished Airing", image_url: "https://media.kitsu.app/anime/poster_images/43248/large.jpg" },
         ]);
       }
     } finally {
@@ -151,7 +165,7 @@ export default function ExplorePage() {
   useEffect(() => {
     setPage(1);
     fetchAnime(1, false);
-  }, [activeTab, selectedGenre]);
+  }, [activeTab, selectedGenre, selectedType]);
 
   const handleLoadMore = () => {
     const nextPage = page + 1;
@@ -177,7 +191,7 @@ export default function ExplorePage() {
         </div>
 
         {/* Discovery Filter Tabs */}
-        <div className="flex items-center gap-2 bg-[var(--bg-card)] border border-[var(--border)] p-1 rounded-2xl">
+        <div className="flex items-center flex-wrap gap-1.5 bg-[var(--bg-card)] border border-[var(--border)] p-1 rounded-2xl">
           {[
             { id: "trending", label: "🔥 Trending", icon: Flame },
             { id: "popular", label: "📈 Popular", icon: TrendingUp },
@@ -217,6 +231,22 @@ export default function ExplorePage() {
               {genre}
             </button>
           ))}
+          {selectedGenre !== "All" && !GENRES_LIST.includes(selectedGenre) && (
+            <button
+              onClick={() => setSelectedGenre("All")}
+              className="px-4 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap bg-[var(--primary-glow)] text-[var(--primary)] border border-[var(--primary)]/40"
+            >
+              {selectedGenre} ×
+            </button>
+          )}
+          {selectedType && (
+            <button
+              onClick={() => setSelectedType("")}
+              className="px-4 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap bg-purple-500/20 text-purple-300 border border-purple-500/40"
+            >
+              Type: {selectedType} ×
+            </button>
+          )}
         </div>
 
         <div className="text-xs font-mono text-[var(--text-muted)] shrink-0">
@@ -371,6 +401,20 @@ export default function ExplorePage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function ExplorePage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen pt-28 flex items-center justify-center text-xs text-[var(--primary)] font-bold gap-2">
+          <Loader2 className="w-5 h-5 animate-spin" /> Loading Discovery Catalog...
+        </div>
+      }
+    >
+      <ExploreContent />
+    </Suspense>
   );
 }
 

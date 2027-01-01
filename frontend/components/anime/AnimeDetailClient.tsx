@@ -153,9 +153,9 @@ export function AnimeDetailClient({ anime }: Props) {
       </div>
 
       {/* ── Main content ────────────────────────────────────────────────── */}
-      <div className="max-w-screen-xl mx-auto px-4 sm:px-6 lg:px-8 -mt-48 relative z-10 pb-16 space-y-4">
+      <div className="max-w-screen-xl mx-auto px-4 sm:px-6 lg:px-8 -mt-32 md:-mt-48 relative z-10 pb-16 space-y-4">
         {/* Breadcrumb Navigation (#5) */}
-        <div className="glass px-4 py-1.5 rounded-2xl border border-white/10 w-fit backdrop-blur-md">
+        <div className="glass px-4 py-1.5 rounded-2xl border border-white/10 w-fit max-w-full overflow-x-auto backdrop-blur-md">
           <Breadcrumbs
             items={[
               { label: "Explore", href: "/explore" },
@@ -201,7 +201,7 @@ export function AnimeDetailClient({ anime }: Props) {
               {/* Star rating */}
               <div className="glass rounded-xl p-4 border border-dark-border">
                 <p className="text-xs text-text-muted mb-2 text-center">Your Rating</p>
-                <div className="flex justify-center gap-1">
+                <div className="flex flex-wrap justify-center gap-1">
                   {[1,2,3,4,5,6,7,8,9,10].map((n) => (
                     <button
                       key={n}

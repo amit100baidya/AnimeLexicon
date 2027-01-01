@@ -40,14 +40,14 @@ export default function MessagesPage() {
   };
 
   return (
-    <div className="min-h-screen pt-20 pb-16 bg-[var(--bg-dark)] px-4 sm:px-6 lg:px-8 max-w-screen-2xl mx-auto">
+    <div className="min-h-screen pt-20 pb-24 lg:pb-8 bg-[var(--bg-dark)] px-4 sm:px-6 lg:px-8 max-w-screen-2xl mx-auto">
       <div className="mb-4 px-4 py-2 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-300 font-semibold">
         Preview Mode — Real-time direct messaging backend is coming soon. Messages stay in this browser session only.
       </div>
-      <div className="grid grid-cols-1 md:grid-cols-12 gap-6 h-[calc(100vh-9rem)]">
+      <div className="grid grid-cols-1 md:grid-cols-12 gap-4 md:gap-6 md:h-[calc(100dvh-10rem)]">
         
         {/* Conversation List */}
-        <div className="md:col-span-4 glass rounded-3xl border border-[var(--border)] p-4 space-y-3 overflow-y-auto">
+        <div className="md:col-span-4 glass rounded-3xl border border-[var(--border)] p-4 space-y-3 overflow-y-auto max-h-56 md:max-h-none">
           <h2 className="font-display font-extrabold text-base text-[var(--text-primary)] mb-2">Direct Messages</h2>
           {CONVERSATIONS.map((c) => (
             <div
@@ -74,7 +74,7 @@ export default function MessagesPage() {
         </div>
 
         {/* Chat Thread */}
-        <div className="md:col-span-8 glass rounded-3xl border border-[var(--border)] p-4 flex flex-col justify-between">
+        <div className="md:col-span-8 glass rounded-3xl border border-[var(--border)] p-4 flex flex-col justify-between min-h-[420px] md:min-h-0">
           <div className="flex items-center gap-3 pb-3 border-b border-[var(--border)]">
             <div className="w-8 h-8 rounded-xl flex items-center justify-center text-white text-xs font-bold" style={{ background: activeConv.color }}>
               {avatarInitials(activeConv.name)}

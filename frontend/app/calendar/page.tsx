@@ -128,7 +128,7 @@ export default function ReleaseCalendarPage() {
       {/* Control Bar: Search & Category Filters */}
       <div className="glass rounded-2xl border border-[var(--border)] p-3 flex items-center justify-between flex-wrap gap-3">
         {/* Category Pills */}
-        <div className="flex items-center gap-1.5 bg-[var(--bg-card)] p-1 rounded-xl border border-[var(--border)]">
+        <div className="flex items-center gap-1.5 flex-wrap bg-[var(--bg-card)] p-1 rounded-xl border border-[var(--border)]">
           <button
             onClick={() => setFilterType("all")}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all ${
@@ -162,7 +162,7 @@ export default function ReleaseCalendarPage() {
         </div>
 
         {/* Search inside calendar */}
-        <div className="relative flex-1 min-w-[220px] max-w-md">
+        <div className="relative flex-1 w-full sm:min-w-[220px] max-w-md">
           <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
@@ -269,9 +269,9 @@ export default function ReleaseCalendarPage() {
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ delay: idx * 0.02 }}
-                  className="glass rounded-2xl border border-[var(--border)] p-4 flex items-center justify-between hover:border-[var(--primary)]/50 transition-all shadow-md gap-4 card-hover-glow group"
+                  className="glass rounded-2xl border border-[var(--border)] p-4 flex flex-col sm:flex-row sm:items-center justify-between hover:border-[var(--primary)]/50 transition-all shadow-md gap-4 card-hover-glow group"
                 >
-                  <div className="flex items-center gap-4 min-w-[240px] flex-1">
+                  <div className="flex items-center gap-4 w-full min-w-0 sm:min-w-[240px] flex-1">
                     {/* Poster */}
                     <div className="relative w-14 h-20 rounded-xl overflow-hidden shrink-0 border border-[var(--border)] bg-black/40 shadow-inner">
                       {item.image_url ? (

@@ -2,19 +2,50 @@
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
-import { BookOpen, Star, Flame, BookmarkPlus, Layers, Filter, Loader2, Search, Sparkles } from "lucide-react";
+import { BookOpen, Star, Flame, BookmarkPlus, BookmarkCheck, Layers, Filter, Loader2, Search, Sparkles } from "lucide-react";
 import toast from "react-hot-toast";
 import { mangaApi, MangaDetail } from "@/lib/api";
+
+const MANGA_LIST_STORAGE_KEY = "animelexicon_manga_reading_list";
 
 export default function MangaPage() {
   const [filter, setFilter] = useState("All");
   const [searchQuery, setSearchQuery] = useState("");
   const [mangaList, setMangaList] = useState<MangaDetail[]>([]);
+  const [savedMangaIds, setSavedMangaIds] = useState<Set<number>>(new Set());
   const [page, setPage] = useState(1);
   const [totalCount, setTotalCount] = useState(63065);
   const [hasMore, setHasMore] = useState(true);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(MANGA_LIST_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) setSavedMangaIds(new Set(parsed.map(Number)));
+      }
+    } catch {}
+  }, []);
+
+  const toggleMangaBookmark = (manga: MangaDetail) => {
+    setSavedMangaIds((prev) => {
+      const next = new Set(prev);
+      const isRemoving = next.has(manga.id);
+      if (isRemoving) {
+        next.delete(manga.id);
+        toast(`Removed "${manga.title}" from local reading list`);
+      } else {
+        next.add(manga.id);
+        toast.success(`Saved "${manga.title}" locally on this browser`);
+      }
+      try {
+        localStorage.setItem(MANGA_LIST_STORAGE_KEY, JSON.stringify(Array.from(next)));
+      } catch {}
+      return next;
+    });
+  };
 
   const fetchManga = async (pageNum: number, isLoadMore = false) => {
     if (isLoadMore) {
@@ -110,7 +141,7 @@ export default function MangaPage() {
         </div>
 
         {/* Live Search Input */}
-        <div className="relative flex-1 max-w-md min-w-[260px]">
+        <div className="relative flex-1 max-w-md w-full sm:min-w-[260px]">
           <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
             type="text"
@@ -207,16 +238,21 @@ export default function MangaPage() {
                         Read & Chapters
                       </Link>
                       <button
-                        onClick={() => toast.success(`Added ${manga.title} to Manga Reading List!`)}
-                        className="p-2 rounded-xl glass border border-[var(--border)] text-[var(--text-secondary)] hover:text-white transition-all"
+                        onClick={() => toggleMangaBookmark(manga)}
+                        className={`p-2 rounded-xl border transition-all ${
+                          savedMangaIds.has(manga.id)
+                            ? "bg-[var(--primary)] border-[var(--primary)] text-white"
+                            : "glass border-[var(--border)] text-[var(--text-secondary)] hover:text-white"
+                        }`}
+                        title={savedMangaIds.has(manga.id) ? "Remove from local reading list" : "Save to local reading list"}
                       >
-                        <BookmarkPlus className="w-4 h-4" />
+                        {savedMangaIds.has(manga.id) ? <BookmarkCheck className="w-4 h-4" /> : <BookmarkPlus className="w-4 h-4" />}
                       </button>
                     </div>
                   </div>
 
                   {/* Anime Adaptation Link Box */}
-                  <div className="p-3 rounded-2xl bg-[var(--bg-card)] border border-[var(--border)] text-xs text-[var(--text-secondary)] flex items-center justify-between">
+                  <div className="p-3 rounded-2xl bg-[var(--bg-card)] border border-[var(--border)] text-xs text-[var(--text-secondary)] flex items-center justify-between gap-2 flex-wrap">
                     <span className="text-[11px] font-bold text-purple-400">🎬 Anime Adaptation:</span>
                     <span className="text-xs font-semibold text-[var(--text-primary)] line-clamp-1">{manga.anime_adaptation}</span>
                   </div>

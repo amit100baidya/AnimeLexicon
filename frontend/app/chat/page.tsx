@@ -144,7 +144,7 @@ export default function ChatPage() {
   };
 
   return (
-    <div className="min-h-screen pt-20 pb-16 bg-[var(--bg-dark)] px-4 sm:px-6 lg:px-8 max-w-screen-xl mx-auto flex flex-col h-[calc(100vh-5rem)]">
+    <div className="pt-20 pb-24 lg:pb-6 bg-[var(--bg-dark)] px-4 sm:px-6 lg:px-8 max-w-screen-xl mx-auto flex flex-col h-[100dvh] overflow-hidden">
       
       {/* Header Banner */}
       <div className="glass rounded-3xl border border-[var(--border)] p-4 shadow-xl flex items-center justify-between mb-4 shrink-0 flex-wrap gap-3">
@@ -312,13 +312,13 @@ export default function ChatPage() {
           <input
             value={aiInput}
             onChange={(e) => setAiInput(e.target.value)}
-            placeholder="Ask Sensei (e.g. 'dark psychological anime like Death Note' or 'short romance movie')..."
-            className="flex-1 bg-[var(--bg-card)] border border-[var(--border)] rounded-2xl px-4 py-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--primary)] outline-none"
+            placeholder="Ask Sensei (e.g. 'dark psychological anime like Death Note')..."
+            className="flex-1 min-w-0 bg-[var(--bg-card)] border border-[var(--border)] rounded-2xl px-4 py-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--primary)] outline-none"
           />
           <button
             type="submit"
             disabled={aiLoading || !aiInput.trim()}
-            className="px-5 py-3 rounded-2xl bg-gradient-to-r from-[var(--primary)] to-[var(--secondary)] text-white text-xs font-bold shadow-md hover:shadow-lg transition-all flex items-center gap-2 disabled:opacity-50"
+            className="px-4 sm:px-5 py-3 rounded-2xl bg-gradient-to-r from-[var(--primary)] to-[var(--secondary)] text-white text-xs font-bold shadow-md hover:shadow-lg transition-all flex items-center gap-2 disabled:opacity-50 shrink-0"
           >
             {aiLoading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />} Ask
           </button>
@@ -329,12 +329,12 @@ export default function ChatPage() {
             value={globalInput}
             onChange={(e) => setGlobalInput(e.target.value)}
             placeholder="Send a message to global anime chat..."
-            className="flex-1 bg-[var(--bg-card)] border border-[var(--border)] rounded-2xl px-4 py-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--primary)] outline-none"
+            className="flex-1 min-w-0 bg-[var(--bg-card)] border border-[var(--border)] rounded-2xl px-4 py-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--primary)] outline-none"
           />
           <button
             type="submit"
             disabled={!globalInput.trim()}
-            className="px-5 py-3 rounded-2xl bg-gradient-to-r from-[var(--primary)] to-[var(--secondary)] text-white text-xs font-bold shadow-md hover:shadow-lg transition-all flex items-center gap-2 disabled:opacity-50"
+            className="px-4 sm:px-5 py-3 rounded-2xl bg-gradient-to-r from-[var(--primary)] to-[var(--secondary)] text-white text-xs font-bold shadow-md hover:shadow-lg transition-all flex items-center gap-2 disabled:opacity-50 shrink-0"
           >
             <Send className="w-4 h-4" /> Send
           </button>

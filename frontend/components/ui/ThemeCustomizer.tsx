@@ -22,8 +22,9 @@ export function ThemeCustomizer() {
       {/* Floating Theme Button */}
       <button
         onClick={() => setIsOpen(true)}
-        className="fixed bottom-20 right-6 z-40 p-3 rounded-full bg-[var(--primary)] text-white shadow-2xl hover:scale-110 transition-transform flex items-center justify-center border border-white/20"
+        className="fixed bottom-36 right-4 md:bottom-24 lg:bottom-6 lg:right-6 z-40 p-3 rounded-full bg-[var(--primary)] text-white shadow-2xl hover:scale-110 transition-transform flex items-center justify-center border border-white/20"
         title="Live Theme Palette Customizer"
+        aria-label="Open theme customizer"
       >
         <Palette className="w-5 h-5" />
       </button>

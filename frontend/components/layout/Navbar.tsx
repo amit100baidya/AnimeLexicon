@@ -20,6 +20,8 @@ import {
   Layers,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
+import { notificationsApi } from "@/lib/api";
+import { SIDEBAR_ITEMS } from "@/components/layout/Sidebar";
 import { avatarInitials } from "@/lib/utils";
 import { AuthModal } from "@/components/auth/AuthModal";
 import { CommandPalette } from "@/components/ui/CommandPalette";
@@ -27,7 +29,8 @@ import { useTheme, Theme } from "@/lib/ThemeContext";
 import { cn } from "@/lib/utils";
 
 export function Navbar() {
-  const { user, logout } = useAuth();
+  const { user, token, logout } = useAuth();
+  const pathname = usePathname();
   const { theme, setTheme } = useTheme();
   const [scrolled, setScrolled] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -35,6 +38,28 @@ export function Navbar() {
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [authModal, setAuthModal] = useState<"login" | "register" | null>(null);
+  const [unreadCount, setUnreadCount] = useState(0);
+
+  useEffect(() => {
+    if (!token) {
+      setUnreadCount(0);
+      return;
+    }
+    let active = true;
+    notificationsApi
+      .getAll(token)
+      .then((res) => {
+        if (active && res) setUnreadCount(res.filter((n) => !n.is_read).length);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [token, pathname]);
+
+  useEffect(() => {
+    setMobileOpen(false);
+  }, [pathname]);
 
   // Global Autocomplete State
   const [searchQuery, setSearchQuery] = useState("");
@@ -94,19 +119,28 @@ export function Navbar() {
             : "bg-gradient-to-b from-[var(--bg-dark)] to-transparent"
         )}
       >
-        <div className="max-w-screen-2xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex items-center h-16 gap-4 sm:gap-6">
+        <div className="max-w-screen-2xl mx-auto px-3 sm:px-6 lg:px-8">
+          <div className="flex items-center h-16 gap-2 sm:gap-4 lg:gap-6">
+
+            {/* Mobile Drawer Menu Toggle */}
+            <button
+              onClick={() => setMobileOpen((prev) => !prev)}
+              className="lg:hidden p-2 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-all shrink-0"
+              aria-label="Toggle navigation menu"
+            >
+              {mobileOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
+            </button>
             
             {/* Brand Logo: AnimeLexicon */}
-            <Link href="/" className="flex items-center gap-2.5 shrink-0 group">
-              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[var(--primary)] via-[var(--secondary)] to-[var(--accent)] flex items-center justify-center shadow-lg transition-transform group-hover:scale-105">
-                <span className="text-white font-display font-black text-sm">AL</span>
+            <Link href="/" className="flex items-center gap-2 shrink-0 group">
+              <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-br from-[var(--primary)] via-[var(--secondary)] to-[var(--accent)] flex items-center justify-center shadow-lg transition-transform group-hover:scale-105">
+                <span className="text-white font-display font-black text-xs sm:text-sm">AL</span>
               </div>
               <div className="flex flex-col">
-                <span className="font-display font-extrabold text-lg tracking-tight gradient-text leading-none">
+                <span className="font-display font-extrabold text-base sm:text-lg tracking-tight gradient-text leading-none">
                   AnimeLexicon
                 </span>
-                <span className="text-[10px] text-[var(--text-muted)] font-mono tracking-wider">DISCOVERY & COMMUNITY</span>
+                <span className="hidden sm:block text-[10px] text-[var(--text-muted)] font-mono tracking-wider">DISCOVERY & COMMUNITY</span>
               </div>
             </Link>
 
@@ -168,15 +202,17 @@ export function Navbar() {
             {/* Notifications Shortcut Link */}
             <Link
               href="/notifications"
-              className="p-2 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-all relative"
+              className="p-2 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-all relative shrink-0"
               title="Notifications"
             >
               <Bell className="w-4 h-4 text-amber-400" />
-              <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-[var(--primary)] animate-pulse" />
+              {unreadCount > 0 && (
+                <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-[var(--primary)] animate-pulse" />
+              )}
             </Link>
 
             {/* Theme Selector Toggle */}
-            <div className="relative">
+            <div className="relative shrink-0 hidden sm:block">
               <button
                 onClick={() => setThemeMenuOpen(!themeMenuOpen)}
                 className="p-2 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] hover:bg-[var(--bg-card-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-all"
@@ -248,7 +284,7 @@ export function Navbar() {
                     >
                       <div className="px-4 py-3 border-b border-[var(--border)]">
                         <p className="text-sm font-bold text-[var(--text-primary)]">{user.username}</p>
-                        <p className="text-xs text-[var(--text-muted)]">⚡ Master Critic</p>
+                        <p className="text-xs text-[var(--text-muted)]">AnimeLexicon Member</p>
                       </div>
                       <div className="p-1.5 space-y-0.5">
                         <Link
@@ -287,24 +323,152 @@ export function Navbar() {
                 </AnimatePresence>
               </div>
             ) : (
-              <div className="hidden sm:flex items-center gap-2">
-                <button
-                  onClick={() => setAuthModal("login")}
-                  className="px-4 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+              <>
+                <Link
+                  href="/login"
+                  className="sm:hidden px-3 py-1.5 rounded-xl text-xs font-bold bg-gradient-to-r from-[var(--primary)] to-[var(--secondary)] text-white shadow-md whitespace-nowrap shrink-0"
                 >
                   Sign In
-                </button>
-                <button
-                  onClick={() => setAuthModal("register")}
-                  className="px-4 py-2 rounded-xl text-xs font-bold bg-gradient-to-r from-[var(--primary)] to-[var(--secondary)] text-white shadow-md hover:shadow-lg transition-all"
-                >
-                  Join AnimeLexicon
-                </button>
-              </div>
+                </Link>
+                <div className="hidden sm:flex items-center gap-2 shrink-0">
+                  <button
+                    onClick={() => setAuthModal("login")}
+                    className="px-3.5 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors whitespace-nowrap"
+                  >
+                    Sign In
+                  </button>
+                  <button
+                    onClick={() => setAuthModal("register")}
+                    className="px-4 py-2 rounded-xl text-xs font-bold bg-gradient-to-r from-[var(--primary)] to-[var(--secondary)] text-white shadow-md hover:shadow-lg transition-all whitespace-nowrap"
+                  >
+                    Join AnimeLexicon
+                  </button>
+                </div>
+              </>
             )}
           </div>
         </div>
       </motion.nav>
+
+      {/* Mobile Slide-Over Navigation Drawer */}
+      <AnimatePresence>
+        {mobileOpen && (
+          <div className="fixed inset-0 z-[60] lg:hidden">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+              onClick={() => setMobileOpen(false)}
+            />
+            <motion.div
+              initial={{ x: -290 }}
+              animate={{ x: 0 }}
+              exit={{ x: -290 }}
+              transition={{ type: "tween", duration: 0.22 }}
+              className="relative w-72 max-w-[85vw] h-full glass-strong border-r border-[var(--border)] p-4 flex flex-col gap-4 overflow-y-auto"
+            >
+              <div className="flex items-center justify-between pb-3 border-b border-[var(--border)]">
+                <Link href="/" onClick={() => setMobileOpen(false)} className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[var(--primary)] via-[var(--secondary)] to-[var(--accent)] flex items-center justify-center">
+                    <span className="text-white font-display font-black text-xs">AL</span>
+                  </div>
+                  <span className="font-display font-extrabold text-base gradient-text">AnimeLexicon</span>
+                </Link>
+                <button
+                  onClick={() => setMobileOpen(false)}
+                  className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  aria-label="Close navigation menu"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  handleGlobalSearch(e);
+                  setMobileOpen(false);
+                }}
+                className="relative"
+              >
+                <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search anime, manga..."
+                  className="w-full bg-[var(--bg-card)] border border-[var(--border)] rounded-xl pl-9 pr-3 py-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--primary)] outline-none"
+                />
+              </form>
+
+              <div className="space-y-1 flex-1">
+                {SIDEBAR_ITEMS.map((item) => {
+                  const Icon = item.icon;
+                  const isActive = pathname === item.href;
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      onClick={() => setMobileOpen(false)}
+                      className={cn(
+                        "flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all",
+                        isActive
+                          ? "bg-[var(--primary)] text-white shadow-md"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-card-hover)]"
+                      )}
+                    >
+                      <span className="flex items-center gap-3">
+                        <Icon className="w-4 h-4" />
+                        {item.label}
+                      </span>
+                      {item.href === "/notifications" && unreadCount > 0 && (
+                        <span className="px-2 py-0.5 rounded-full bg-[var(--primary)] text-white text-[10px]">
+                          {unreadCount}
+                        </span>
+                      )}
+                      {item.badge && item.href !== "/notifications" && (
+                        <span className="px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase font-mono bg-[var(--primary-glow)] text-[var(--primary)]">
+                          {item.badge}
+                        </span>
+                      )}
+                    </Link>
+                  );
+                })}
+              </div>
+
+              <div className="pt-3 border-t border-[var(--border)] space-y-2">
+                {user ? (
+                  <button
+                    onClick={() => {
+                      logout();
+                      setMobileOpen(false);
+                    }}
+                    className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-bold text-red-400 bg-red-500/10 border border-red-500/20"
+                  >
+                    <LogOut size={14} /> Sign Out ({user.username})
+                  </button>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2">
+                    <Link
+                      href="/login"
+                      onClick={() => setMobileOpen(false)}
+                      className="text-center py-2.5 rounded-xl text-xs font-bold glass border border-[var(--border)] text-[var(--text-primary)]"
+                    >
+                      Sign In
+                    </Link>
+                    <Link
+                      href="/login?mode=register"
+                      onClick={() => setMobileOpen(false)}
+                      className="text-center py-2.5 rounded-xl text-xs font-bold bg-gradient-to-r from-[var(--primary)] to-[var(--secondary)] text-white"
+                    >
+                      Join
+                    </Link>
+                  </div>
+                )}
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
 
       {/* Command Palette Modal */}
       <CommandPalette isOpen={cmdOpen} onClose={() => setCmdOpen(false)} />

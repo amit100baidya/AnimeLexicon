@@ -151,7 +151,7 @@ export default function MangaDetailsPage() {
 
       <div className="glass rounded-3xl border border-[var(--border)] p-6 shadow-2xl space-y-6">
         <div className="flex flex-col md:flex-row md:items-start justify-between gap-6">
-          <div className="flex gap-4 items-start">
+          <div className="flex flex-col sm:flex-row gap-4 items-start">
             {manga.image_url && (
               <img
                 src={manga.image_url}
@@ -177,7 +177,7 @@ export default function MangaDetailsPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-3 shrink-0 flex-wrap">
             <select
               value={readingStatus}
               onChange={(e) => {

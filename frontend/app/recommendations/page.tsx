@@ -171,7 +171,7 @@ export default function RecommendationsPage() {
       {/* Control Panel */}
       <div className="glass rounded-3xl border border-[var(--border)] p-6 space-y-4">
         {/* Tab Buttons */}
-        <div className="flex items-center gap-3 border-b border-[var(--border)] pb-4">
+        <div className="flex items-center flex-wrap gap-3 border-b border-[var(--border)] pb-4">
           <button
             onClick={() => setActiveTab("similar")}
             className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
@@ -203,18 +203,18 @@ export default function RecommendationsPage() {
             <label className="text-xs font-bold text-[var(--text-secondary)] block">
               Enter or select a seed Anime title:
             </label>
-            <div className="flex gap-2">
+            <div className="flex flex-col sm:flex-row gap-2">
               <input
                 type="text"
                 value={seedTitle}
                 onChange={(e) => setSeedTitle(e.target.value)}
                 placeholder="e.g. Shingeki no Kyojin, Steins;Gate..."
-                className="flex-1 px-4 py-2.5 rounded-xl glass border border-[var(--border)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--primary)]"
+                className="flex-1 min-w-0 px-4 py-2.5 rounded-xl glass border border-[var(--border)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--primary)]"
               />
               <button
                 onClick={fetchRecommendations}
                 disabled={loading}
-                className="px-6 py-2.5 rounded-xl font-bold text-xs bg-gradient-to-r from-[var(--primary)] to-[var(--secondary)] text-white shadow-md hover:shadow-lg transition-all flex items-center gap-2 disabled:opacity-50"
+                className="px-6 py-2.5 rounded-xl font-bold text-xs bg-gradient-to-r from-[var(--primary)] to-[var(--secondary)] text-white shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-2 disabled:opacity-50 shrink-0"
               >
                 {loading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
                 Generate

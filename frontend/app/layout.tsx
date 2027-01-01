@@ -106,16 +106,19 @@ export default function RootLayout({
             <Navbar />
             <div className="flex-1 flex w-full">
               <Sidebar />
-              <main className="flex-1 lg:pl-64 min-h-screen pb-16 lg:pb-0">
-                {children}
-              </main>
+              <div className="flex-1 flex flex-col min-w-0 lg:pl-64">
+                <main className="flex-1 min-w-0">
+                  {children}
+                </main>
+                <Footer />
+              </div>
             </div>
             <StickyMobileCTA />
             <BottomNav />
             <ThemeCustomizer />
-            <Footer />
             <Toaster
               position="bottom-right"
+              containerClassName="!bottom-24 lg:!bottom-6 !right-4 !left-4 sm:!left-auto"
               toastOptions={{
                 style: {
                   background: "var(--bg-card)",
