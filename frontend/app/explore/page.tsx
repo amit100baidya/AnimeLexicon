@@ -313,7 +313,7 @@ function ExploreContent() {
                       {anime.name}
                     </h3>
                     <p className="text-[10px] text-[var(--text-muted)] mt-1 line-clamp-1">
-                      {anime.genres || "Action, Fantasy"}
+                      {anime.genres || anime.type || "Anime"}
                     </p>
                   </div>
 

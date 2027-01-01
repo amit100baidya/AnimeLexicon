@@ -517,16 +517,67 @@ async function queryKitsu(path: string): Promise<any | null> {
   }
 }
 
+const KITSU_CATEGORY_ALIASES: Record<string, string> = {
+  "sci-fi": "science-fiction",
+  "scifi": "science-fiction",
+  "science fiction": "science-fiction",
+  "slice of life": "slice-of-life",
+  "dark fantasy": "dark-fantasy",
+  "school": "school-life",
+  "school life": "school-life",
+  "high school": "school-life",
+  "suspense": "thriller",
+  "shonen": "shounen",
+  "shojo": "shoujo",
+  "super power": "super-power",
+  "martial arts": "martial-arts",
+  "post-apocalyptic": "post-apocalypse",
+  "post apocalyptic": "post-apocalypse",
+  "time travel": "time-travel",
+  "boys love": "yaoi",
+  "girls love": "yuri",
+};
+
+function toKitsuCategorySlug(raw: string): string {
+  const cleaned = raw.trim().toLowerCase().replace(/\s+/g, " ");
+  if (KITSU_CATEGORY_ALIASES[cleaned]) return KITSU_CATEGORY_ALIASES[cleaned];
+  return cleaned.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+}
+
+function buildKitsuCategoryMap(included?: any[]): Map<string, string> {
+  const map = new Map<string, string>();
+  if (!Array.isArray(included)) return map;
+  for (const inc of included) {
+    if (inc?.type === "categories" && inc?.id && inc?.attributes?.title) {
+      map.set(String(inc.id), String(inc.attributes.title));
+    }
+  }
+  return map;
+}
+
+function extractKitsuCategories(item: any, included?: any[], maxCount = 5): string[] {
+  const catMap = buildKitsuCategoryMap(included);
+  const refs = item?.relationships?.categories?.data;
+  if (!Array.isArray(refs) || catMap.size === 0) return [];
+  const titles: string[] = [];
+  for (const ref of refs) {
+    const title = catMap.get(String(ref?.id));
+    if (title && !titles.includes(title)) {
+      titles.push(title);
+      if (titles.length >= maxCount) break;
+    }
+  }
+  return titles;
+}
+
 function mapKitsuToAnimeCard(item: any, categoryList?: string[] | unknown): AnimeCard {
   const attrs = item.attributes || {};
   const score = attrs.averageRating ? parseFloat((attrs.averageRating / 10).toFixed(1)) : 8.5;
-  const categories = Array.isArray(categoryList) ? categoryList : undefined;
-  const genres = categories && categories.length > 0
-    ? categories.join(", ")
-    : (attrs.genres && attrs.genres.length > 0 ? attrs.genres.join(", ") : "Drama, Romance, Slice of Life");
+  const categories = Array.isArray(categoryList) ? categoryList.filter(Boolean) : undefined;
   const genreList = categories && categories.length > 0
     ? categories
-    : (attrs.genres && attrs.genres.length > 0 ? attrs.genres : genres.split(", "));
+    : (Array.isArray(attrs.genres) && attrs.genres.length > 0 ? attrs.genres : []);
+  const genres = genreList.length > 0 ? genreList.join(", ") : "";
   
   return {
     anime_id: parseInt(item.id, 10),
@@ -544,7 +595,7 @@ function mapKitsuToAnimeCard(item: any, categoryList?: string[] | unknown): Anim
   };
 }
 
-function mapKitsuToMangaDetail(item: any): MangaDetail {
+function mapKitsuToMangaDetail(item: any, categoryList?: string[]): MangaDetail {
   const attrs = item.attributes || {};
   const score = attrs.averageRating ? parseFloat((attrs.averageRating / 10).toFixed(1)) : 8.6;
   const subtype = (attrs.subtype || "manga").toLowerCase();
@@ -572,7 +623,7 @@ function mapKitsuToMangaDetail(item: any): MangaDetail {
     chapters: chapters,
     volumes: volumes,
     status: attrs.status === "current" ? "Publishing" : "Finished",
-    genres: "Action, Adventure, Fantasy",
+    genres: categoryList && categoryList.length > 0 ? categoryList.join(", ") : typeDisplay,
     anime_adaptation: `${attrs.canonicalTitle || "Series"} Anime Adaptation`,
     synopsis: attrs.synopsis || "No synopsis available for this title.",
     image_url: attrs.posterImage?.large || attrs.posterImage?.medium || attrs.posterImage?.original || null,
@@ -653,17 +704,21 @@ export const animeApi = {
     }
 
     // 2. Fallback to Kitsu REST
-    const kitsuTrending = await queryKitsu("/trending/anime?limit=12");
-    const kitsuPopular = await queryKitsu("/anime?sort=-averageRating&page[limit]=12");
+    const kitsuTrending = await queryKitsu("/anime?sort=-userCount&page[limit]=12&include=categories");
+    const kitsuPopular = await queryKitsu("/anime?sort=-averageRating&page[limit]=12&include=categories");
 
     let trendingCards = CURATED_ANIME_SEEDS;
     let popularCards = CURATED_ANIME_SEEDS.slice().reverse();
 
     if (kitsuTrending?.data?.length) {
-      trendingCards = kitsuTrending.data.map(mapKitsuToAnimeCard);
+      trendingCards = kitsuTrending.data.map((item: any) =>
+        mapKitsuToAnimeCard(item, extractKitsuCategories(item, kitsuTrending.included))
+      );
     }
     if (kitsuPopular?.data?.length) {
-      popularCards = kitsuPopular.data.map(mapKitsuToAnimeCard);
+      popularCards = kitsuPopular.data.map((item: any) =>
+        mapKitsuToAnimeCard(item, extractKitsuCategories(item, kitsuPopular.included))
+      );
     }
 
     const heroCard = trendingCards[0] || CURATED_ANIME_SEEDS[0];
@@ -714,9 +769,9 @@ export const animeApi = {
       const backend = await apiFetch<AnimeCard[]>(`/api/anime/popular?n=${n}`);
       if (backend) return backend;
     } catch {}
-    const res = await queryKitsu(`/anime?sort=-averageRating&page[limit]=${n}`);
+    const res = await queryKitsu(`/anime?sort=-averageRating&page[limit]=${n}&include=categories`);
     if (res?.data?.length) {
-      return res.data.map(mapKitsuToAnimeCard);
+      return res.data.map((item: any) => mapKitsuToAnimeCard(item, extractKitsuCategories(item, res.included)));
     }
     return CURATED_ANIME_SEEDS.slice(0, n);
   },
@@ -726,9 +781,9 @@ export const animeApi = {
       const backend = await apiFetch<AnimeCard[]>(`/api/anime/airing?n=${n}`);
       if (backend) return backend;
     } catch {}
-    const res = await queryKitsu(`/anime?filter[status]=current&sort=-userCount&page[limit]=${n}`);
+    const res = await queryKitsu(`/anime?filter[status]=current&sort=-userCount&page[limit]=${n}&include=categories`);
     if (res?.data?.length) {
-      return res.data.map(mapKitsuToAnimeCard);
+      return res.data.map((item: any) => mapKitsuToAnimeCard(item, extractKitsuCategories(item, res.included)));
     }
     return CURATED_ANIME_SEEDS.slice(0, n);
   },
@@ -862,12 +917,15 @@ export const animeApi = {
       if (backend) return backend;
     } catch {}
 
-    let filterSort = "";
+    let filterSort = "&include=categories";
     if (params.q?.trim()) {
       filterSort += `&filter[text]=${encodeURIComponent(params.q.trim())}`;
     }
     if (params.genre && params.genre !== "All") {
-      filterSort += `&filter[categories]=${encodeURIComponent(params.genre.toLowerCase())}`;
+      const slug = toKitsuCategorySlug(params.genre);
+      if (slug) {
+        filterSort += `&filter[categories]=${encodeURIComponent(slug)}`;
+      }
     }
     if (params.type && params.type !== "All") {
       filterSort += `&filter[subtype]=${encodeURIComponent(params.type.toLowerCase())}`;
@@ -905,31 +963,47 @@ export const animeApi = {
       chunks.map((c) => queryKitsu(`/anime?page[limit]=${c.limit}&page[offset]=${c.offset}${filterSort}`))
     );
 
-    let allItems: any[] = [];
-    let total = 22379;
+    let allCards: AnimeCard[] = [];
+    let total = 0;
+    let kitsuResponded = false;
     for (const res of chunkResults) {
+      if (res) kitsuResponded = true;
       if (res?.data?.length) {
-        allItems = allItems.concat(res.data);
+        const mapped = res.data.map((item: any) =>
+          mapKitsuToAnimeCard(item, extractKitsuCategories(item, res.included))
+        );
+        allCards = allCards.concat(mapped);
       }
-      if (res?.meta?.count) {
+      if (typeof res?.meta?.count === "number") {
         total = res.meta.count;
       }
     }
 
-    if (allItems.length > 0) {
-      let results = allItems.map(mapKitsuToAnimeCard);
+    if (kitsuResponded && allCards.length > 0) {
+      let results = allCards;
       if (params.min_rating != null && params.min_rating > 0) {
         results = results.filter((a) => (a.score ?? 0) >= params.min_rating!);
       }
       if (params.max_rating != null && params.max_rating < 10) {
         results = results.filter((a) => (a.score ?? 0) <= params.max_rating!);
       }
+      const effectiveTotal = total || results.length;
       return {
-        total,
+        total: effectiveTotal,
         page,
         page_size: requestedSize,
-        total_pages: Math.ceil(total / requestedSize),
+        total_pages: Math.max(1, Math.ceil(effectiveTotal / requestedSize)),
         results,
+      };
+    }
+
+    if (kitsuResponded && allCards.length === 0) {
+      return {
+        total: 0,
+        page,
+        page_size: requestedSize,
+        total_pages: 0,
+        results: [],
       };
     }
 
@@ -1003,12 +1077,14 @@ export const animeApi = {
       const chunks = [0, 20, 40, 60];
       const results = await Promise.all(
         chunks.map((offset) =>
-          queryKitsu(`/anime?filter[status]=current&sort=-userCount&page[limit]=20&page[offset]=${offset}`)
+          queryKitsu(`/anime?filter[status]=current&sort=-userCount&page[limit]=20&page[offset]=${offset}&include=categories`)
         )
       );
       results.forEach((r) => {
         if (r?.data?.length) {
-          liveItems = liveItems.concat(r.data.map(mapKitsuToAnimeCard));
+          liveItems = liveItems.concat(
+            r.data.map((item: any) => mapKitsuToAnimeCard(item, extractKitsuCategories(item, r.included)))
+          );
         }
       });
     } catch {
@@ -1791,7 +1867,7 @@ function detectPrimaryGenre(seed: string, categories: string[] = []): "Romance" 
   if (lowerCats.some((c) => c.includes("psychological") || c.includes("mystery") || c.includes("thriller") || c.includes("suspense"))) {
     return "Psychological";
   }
-  if (lowerCats.some((c) => c.includes("sci-fi") || c.includes("mecha") || c.includes("cyberpunk") || c.includes("space"))) {
+  if (lowerCats.some((c) => c.includes("sci-fi") || c.includes("science fiction") || c.includes("mecha") || c.includes("cyberpunk") || c.includes("space"))) {
     return "Sci-Fi";
   }
   if (lowerCats.some((c) => c.includes("fantasy") || c.includes("magic") || c.includes("adventure") || c.includes("isekai"))) {
@@ -1889,10 +1965,14 @@ export const recommendApi = {
 
     // 5. Query dynamic Kitsu items for the detected genre
     try {
-      const dynamicRes = await queryKitsu(`/anime?filter[categories]=${encodeURIComponent(primaryGenre.toLowerCase())}&sort=-averageRating&page[limit]=10`);
+      const genreSlug = toKitsuCategorySlug(primaryGenre);
+      const dynamicRes = await queryKitsu(`/anime?filter[categories]=${encodeURIComponent(genreSlug)}&sort=-averageRating&page[limit]=10&include=categories`);
       if (dynamicRes?.data?.length) {
         const dynamicCards: RecommendationCard[] = dynamicRes.data
-          .map((item: any) => mapKitsuToAnimeCard(item, [primaryGenre, "Drama"]))
+          .map((item: any) => {
+            const cats = extractKitsuCategories(item, dynamicRes.included);
+            return mapKitsuToAnimeCard(item, cats.length > 0 ? cats : [primaryGenre]);
+          })
           .filter((card: AnimeCard) => {
             const norm = card.name.toLowerCase().replace(/[^a-z0-9]/g, "");
             if (norm.includes(normalizedSeed) || normalizedSeed.includes(norm)) return false;
@@ -1976,44 +2056,73 @@ export const recommendApi = {
       if (backend?.results?.length) return backend;
     } catch {}
 
-    const firstGenre = genres[0] || "Romance";
+    const slugs = Array.from(new Set(genres.map(toKitsuCategorySlug).filter(Boolean)));
     const isRomance = genres.some((g) => g.toLowerCase().includes("romance"));
     const isPsychological = genres.some((g) => g.toLowerCase().includes("psychological"));
-    const isSciFi = genres.some((g) => g.toLowerCase().includes("sci-fi"));
+    const isSciFi = genres.some((g) => g.toLowerCase().includes("sci-fi") || g.toLowerCase().includes("science fiction"));
     const isFantasy = genres.some((g) => g.toLowerCase().includes("fantasy"));
     const isComedy = genres.some((g) => g.toLowerCase().includes("comedy"));
+    const isAction = genres.some((g) => g.toLowerCase().includes("action"));
 
-    let baseCluster = ACTION_CLUSTER;
-    if (isRomance) baseCluster = ROMANCE_CLUSTER;
-    else if (isPsychological) baseCluster = PSYCHOLOGICAL_CLUSTER;
-    else if (isSciFi) baseCluster = SCIFI_CLUSTER;
-    else if (isFantasy) baseCluster = FANTASY_CLUSTER;
-    else if (isComedy) baseCluster = COMEDY_CLUSTER;
+    const dynamicList: AnimeCard[] = [];
+    const seenIds = new Set<number>();
+    const appendKitsu = (res: any) => {
+      if (!res?.data?.length) return;
+      for (const item of res.data) {
+        const id = parseInt(item.id, 10);
+        if (seenIds.has(id)) continue;
+        const cats = extractKitsuCategories(item, res.included);
+        const card = mapKitsuToAnimeCard(item, cats.length > 0 ? cats : genres);
+        if (isRomance && isActionAnomalyForRomance(card.name)) continue;
+        if (min_score > 0 && (card.score ?? 0) < min_score) continue;
+        seenIds.add(id);
+        dynamicList.push(card);
+      }
+    };
 
-    let dynamicList: AnimeCard[] = [];
     try {
-      const kitsuRes = await queryKitsu(`/anime?filter[categories]=${encodeURIComponent(firstGenre.toLowerCase())}&sort=-averageRating&page[limit]=${n}`);
-      if (kitsuRes?.data?.length) {
-        dynamicList = kitsuRes.data.map((item: any) => mapKitsuToAnimeCard(item, genres));
+      // Try combined AND filter first so multi-genre selections match every tag
+      if (slugs.length > 0) {
+        const combinedRes = await queryKitsu(
+          `/anime?filter[categories]=${encodeURIComponent(slugs.join(","))}&sort=-averageRating&page[limit]=${Math.min(20, Math.max(n, 12))}&include=categories`
+        );
+        appendKitsu(combinedRes);
+      }
+      // If combined filter returns fewer than requested, supplement with primary tag
+      if (dynamicList.length < n && slugs.length > 1) {
+        const firstRes = await queryKitsu(
+          `/anime?filter[categories]=${encodeURIComponent(slugs[0])}&sort=-averageRating&page[limit]=${Math.min(20, n)}&include=categories`
+        );
+        appendKitsu(firstRes);
       }
     } catch {
-      // ignore
+      // ignore network failure and fall back to curated clusters below
     }
 
-    let combined = [...baseCluster];
-    if (dynamicList.length > 0) {
-      const filteredDynamic = dynamicList.filter((d) => {
-        if (isRomance && isActionAnomalyForRomance(d.name)) return false;
-        return !combined.some((c) => c.anime_id === d.anime_id);
-      });
-      combined = [...combined, ...filteredDynamic as RecommendationCard[]];
-    }
+    let combined: RecommendationCard[] = dynamicList.map((card) => ({
+      ...card,
+      match_pct: null,
+      explanation: null,
+      hybrid_score: null,
+    }));
 
-    if (isRomance) {
-      combined = combined.filter((c) => !isActionAnomalyForRomance(c.name));
-    }
-    if (min_score > 0) {
-      combined = combined.filter((c) => (c.score ?? 0) >= min_score);
+    // Only supplement with curated cluster when Kitsu returns fewer than needed AND the cluster matches
+    if (combined.length < n) {
+      let fallbackCluster: RecommendationCard[] = [];
+      if (isRomance) fallbackCluster = ROMANCE_CLUSTER;
+      else if (isPsychological) fallbackCluster = PSYCHOLOGICAL_CLUSTER;
+      else if (isSciFi) fallbackCluster = SCIFI_CLUSTER;
+      else if (isFantasy) fallbackCluster = FANTASY_CLUSTER;
+      else if (isComedy) fallbackCluster = COMEDY_CLUSTER;
+      else if (isAction) fallbackCluster = ACTION_CLUSTER;
+
+      for (const c of fallbackCluster) {
+        if (combined.length >= n) break;
+        if (seenIds.has(c.anime_id)) continue;
+        if (min_score > 0 && (c.score ?? 0) < min_score) continue;
+        seenIds.add(c.anime_id);
+        combined.push(c);
+      }
     }
 
     const results: RecommendationCard[] = combined.slice(0, n).map((a, idx) => ({
@@ -2087,7 +2196,7 @@ export const mangaApi = {
       const subtype = subtypeMap[params.type] || params.type.toLowerCase();
       filterSort += `&filter[subtype]=${subtype}`;
     }
-    filterSort += `&sort=-averageRating`;
+    filterSort += `&sort=-averageRating&include=categories`;
 
     // Split requestedSize into chunks of max 20
     const chunks: { limit: number; offset: number }[] = [];
@@ -2104,25 +2213,27 @@ export const mangaApi = {
       chunks.map((c) => queryKitsu(`/manga?page[limit]=${c.limit}&page[offset]=${c.offset}${filterSort}`))
     );
 
-    let allItems: any[] = [];
-    let total = 63065;
+    let allManga: MangaDetail[] = [];
+    let total = 0;
     for (const res of chunkResults) {
       if (res?.data?.length) {
-        allItems = allItems.concat(res.data);
+        allManga = allManga.concat(
+          res.data.map((item: any) => mapKitsuToMangaDetail(item, extractKitsuCategories(item, res.included)))
+        );
       }
-      if (res?.meta?.count) {
+      if (typeof res?.meta?.count === "number") {
         total = res.meta.count;
       }
     }
 
-    if (allItems.length > 0) {
-      const results = allItems.map(mapKitsuToMangaDetail);
+    if (allManga.length > 0) {
+      const effectiveTotal = total || allManga.length;
       return {
-        total,
+        total: effectiveTotal,
         page,
         page_size: requestedSize,
-        total_pages: Math.ceil(total / requestedSize),
-        results,
+        total_pages: Math.max(1, Math.ceil(effectiveTotal / requestedSize)),
+        results: allManga,
       };
     }
 
@@ -2148,9 +2259,9 @@ export const mangaApi = {
     const backend = await apiFetch<MangaDetail>(`/api/manga/${id}`);
     if (backend) return backend;
 
-    const kitsuRes = await queryKitsu(`/manga/${id}`);
+    const kitsuRes = await queryKitsu(`/manga/${id}?include=categories`);
     if (kitsuRes?.data) {
-      return mapKitsuToMangaDetail(kitsuRes.data);
+      return mapKitsuToMangaDetail(kitsuRes.data, extractKitsuCategories(kitsuRes.data, kitsuRes.included));
     }
     const found = CURATED_MANGA_SEEDS.find((m) => m.id === id);
     if (!found) {
