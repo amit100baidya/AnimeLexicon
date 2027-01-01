@@ -5,7 +5,22 @@
  * to Kitsu REST / local storage when running frontend-only (e.g., Vercel without backend).
  */
 
-const API_BASE = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/$/, "");
+const RAW_API_BASE = (process.env.NEXT_PUBLIC_API_URL || "").trim().replace(/\/$/, "");
+const LOCAL_BACKEND_RE = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i;
+
+function getApiBase(): string {
+  if (!RAW_API_BASE) return "";
+  if (typeof window !== "undefined") {
+    const isRemoteHost = !["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
+    // Never probe a visitor's localhost from a deployed HTTPS site (avoids Chrome Local Network Access prompt)
+    if (isRemoteHost && LOCAL_BACKEND_RE.test(RAW_API_BASE)) {
+      return "";
+    }
+  } else if (process.env.NODE_ENV === "production" && LOCAL_BACKEND_RE.test(RAW_API_BASE)) {
+    return "";
+  }
+  return RAW_API_BASE;
+}
 
 class ApiHttpError extends Error {
   status: number;
@@ -19,13 +34,14 @@ async function apiFetch<T>(
   path: string,
   options: RequestInit & { token?: string | null; timeoutMs?: number } = {}
 ): Promise<T | null> {
-  if (!API_BASE) return null;
+  const apiBase = getApiBase();
+  if (!apiBase) return null;
   const { token, timeoutMs = 4500, headers, ...rest } = options;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const res = await fetch(`${API_BASE}${path}`, {
+    const res = await fetch(`${apiBase}${path}`, {
       ...rest,
       signal: controller.signal,
       headers: {

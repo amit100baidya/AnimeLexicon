@@ -2,7 +2,8 @@ import Link from "next/link";
 import { Globe, Code2, ExternalLink } from "lucide-react";
 
 export function Footer() {
-  const apiDocsUrl = `${(process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/$/, "")}/docs`;
+  const rawApiUrl = (process.env.NEXT_PUBLIC_API_URL || "").trim().replace(/\/$/, "");
+  const apiDocsUrl = rawApiUrl && !/^https?:\/\/(localhost|127\.0\.0\.1)/i.test(rawApiUrl) ? `${rawApiUrl}/docs` : "";
   return (
     <footer className="border-t border-dark-border bg-dark-50 mt-16">
       <div className="max-w-screen-2xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
@@ -76,11 +77,13 @@ export function Footer() {
                   <Code2 size={14} /> GitHub (@amit100baidya)
                 </a>
               </li>
-              <li>
-                <a href={apiDocsUrl} target="_blank" rel="noreferrer" className="text-text-muted text-sm hover:text-primary-500 transition-colors flex items-center gap-1.5">
-                  <Globe size={14} /> API Docs (FastAPI)
-                </a>
-              </li>
+              {apiDocsUrl && (
+                <li>
+                  <a href={apiDocsUrl} target="_blank" rel="noreferrer" className="text-text-muted text-sm hover:text-primary-500 transition-colors flex items-center gap-1.5">
+                    <Globe size={14} /> API Docs (FastAPI)
+                  </a>
+                </li>
+              )}
             </ul>
           </div>
         </div>
