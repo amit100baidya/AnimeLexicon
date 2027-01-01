@@ -7,10 +7,10 @@ import { userApi, animeApi, WatchlistEntry, AnimeCard } from "@/lib/api";
 import toast from "react-hot-toast";
 
 const DEFAULT_WATCHLIST: WatchlistEntry[] = [
-  { anime_id: 1, anime_name: "Attack on Titan: The Final Season", status: "watching", score: 10, genres: "Action, Dark Fantasy" },
-  { anime_id: 2, anime_name: "Jujutsu Kaisen Season 2", status: "completed", score: 9.5, genres: "Action, Supernatural" },
-  { anime_id: 3, anime_name: "Cyberpunk: Edgerunners", status: "completed", score: 9.8, genres: "Sci-Fi, Cyberpunk" },
-  { anime_id: 4, anime_name: "Solo Leveling Season 2", status: "planned", score: 9.0, genres: "Action, Fantasy" },
+  { anime_id: 7442, anime_name: "Attack on Titan", status: "watching", score: 8.9, genres: "Action, Dark Fantasy" },
+  { anime_id: 45857, anime_name: "Jujutsu Kaisen Season 2", status: "completed", score: 8.8, genres: "Action, Supernatural" },
+  { anime_id: 43248, anime_name: "Cyberpunk: Edgerunners", status: "completed", score: 8.6, genres: "Sci-Fi, Cyberpunk" },
+  { anime_id: 46231, anime_name: "Solo Leveling", status: "planned", score: 8.4, genres: "Action, Fantasy" },
 ];
 
 export default function WatchlistPage() {
