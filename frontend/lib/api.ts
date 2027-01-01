@@ -83,6 +83,7 @@ export interface AnimeCard {
   banner_url?: string | null;
   members: number | null;
   studios?: string | null;
+  relation?: string | null;
 }
 
 export interface RecommendationCard extends AnimeCard {
@@ -516,7 +517,7 @@ function mapKitsuToAnimeCard(item: any, categoryList?: string[] | unknown): Anim
     image_url: attrs.posterImage?.large || attrs.posterImage?.medium || attrs.posterImage?.original || null,
     banner_url: attrs.coverImage?.large || attrs.coverImage?.original || null,
     members: attrs.userCount || 50000,
-    studios: "Animation Studio",
+    studios: null,
   };
 }
 
@@ -714,13 +715,72 @@ export const animeApi = {
     const backend = await apiFetch<AnimeDetail>(`/api/anime/${id}`);
     if (backend) return backend;
 
-    const kitsuRes = await queryKitsu(`/anime/${id}`);
+    const kitsuRes = await queryKitsu(`/anime/${id}?include=mediaRelationships.destination,categories`);
     let card: AnimeCard;
     let synopsis = "No synopsis available for this title.";
+    let relatedAnime: AnimeCard[] = [];
 
     if (kitsuRes?.data) {
-      card = mapKitsuToAnimeCard(kitsuRes.data);
+      const included: any[] = Array.isArray(kitsuRes.included) ? kitsuRes.included : [];
+      const realCategories = included
+        .filter((inc) => inc.type === "categories" && inc.attributes?.title)
+        .map((inc) => String(inc.attributes.title));
+
+      card = mapKitsuToAnimeCard(kitsuRes.data, realCategories);
       synopsis = kitsuRes.data.attributes?.synopsis || synopsis;
+
+      // Build real franchise relations (sequels, prequels, OVAs, ONAs, specials, chibi spin-offs, movies)
+      const animeById = new Map<string, any>();
+      for (const inc of included) {
+        if (inc.type === "anime" && inc.id) {
+          animeById.set(String(inc.id), inc);
+        }
+      }
+
+      const ROLE_ORDER: Record<string, number> = {
+        sequel: 1,
+        prequel: 2,
+        side_story: 3,
+        spin_off: 4,
+        parent_story: 5,
+        full_story: 6,
+        alternative_version: 7,
+        alternative_setting: 8,
+        summary: 9,
+        other: 10,
+        character: 11,
+      };
+
+      const formatRole = (role: string): string =>
+        role
+          .split("_")
+          .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+          .join(" ");
+
+      const seenRelated = new Set<number>();
+      const relEntries: { order: number; card: AnimeCard }[] = [];
+
+      for (const inc of included) {
+        if (inc.type !== "mediaRelationships") continue;
+        const dest = inc.relationships?.destination?.data;
+        if (!dest || dest.type !== "anime") continue;
+        const destId = parseInt(String(dest.id), 10);
+        if (!destId || destId === id || seenRelated.has(destId)) continue;
+        const destItem = animeById.get(String(dest.id));
+        if (!destItem) continue;
+
+        seenRelated.add(destId);
+        const rawRole = String(inc.attributes?.role || "related").toLowerCase();
+        const destCard = mapKitsuToAnimeCard(destItem);
+        destCard.relation = formatRole(rawRole);
+        relEntries.push({
+          order: ROLE_ORDER[rawRole] ?? 99,
+          card: destCard,
+        });
+      }
+
+      relEntries.sort((a, b) => a.order - b.order);
+      relatedAnime = relEntries.map((r) => r.card);
     } else {
       const found = CURATED_ANIME_SEEDS.find((a) => a.anime_id === id);
       if (!found) {
@@ -742,7 +802,7 @@ export const animeApi = {
       english_name: kitsuRes?.data?.attributes?.titles?.en || card.name,
       other_name: kitsuRes?.data?.attributes?.titles?.ja_jp || null,
       duration_min: kitsuRes?.data?.attributes?.episodeLength || null,
-      related_anime: CURATED_ANIME_SEEDS.filter((a) => a.anime_id !== id).slice(0, 4),
+      related_anime: relatedAnime,
     };
   },
 

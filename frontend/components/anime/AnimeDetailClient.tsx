@@ -264,12 +264,12 @@ export function AnimeDetailClient({ anime }: Props) {
               </div>
             )}
 
-            {/* Related anime */}
+            {/* Related anime (franchise seasons, prequels, movies, OVAs, specials) */}
             {anime.related_anime && anime.related_anime.length > 0 && (
               <div className="mb-6">
                 <h2 className="font-semibold text-text-secondary text-sm uppercase tracking-wide mb-3">Related</h2>
                 <div className="flex gap-3 overflow-x-auto pb-2 scroll-row">
-                  {anime.related_anime.slice(0, 6).map((r) => (
+                  {anime.related_anime.slice(0, 12).map((r) => (
                     <div key={r.anime_id} className="w-32 shrink-0">
                       <Link href={`/anime/${r.anime_id}`}>
                         <div className="rounded-xl overflow-hidden group">
@@ -279,8 +279,13 @@ export function AnimeDetailClient({ anime }: Props) {
                             ) : (
                               <div className="absolute inset-0 flex items-center justify-center text-2xl">🎌</div>
                             )}
+                            {r.relation && (
+                              <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-black/75 text-white backdrop-blur-sm border border-white/15">
+                                {r.relation}
+                              </span>
+                            )}
                           </div>
-                          <p className="text-xs text-text-muted mt-1 line-clamp-2">{r.name}</p>
+                          <p className="text-xs text-text-muted mt-1 line-clamp-2 group-hover:text-text-primary transition-colors">{r.name}</p>
                         </div>
                       </Link>
                     </div>
