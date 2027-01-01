@@ -1,0 +1,35 @@
+# Python
+.venv/
+venv/
+ENV/
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# Dependencies & Environments
+frontend/node_modules/
+node_modules/
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+backend/.env
+
+# Next.js
+frontend/.next/
+.next/
+frontend/out/
+
+# IDE & System
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.log
+
+# Large Datasets / Model artifacts (if needed)
+# anime-dataset-2023.csv
+# cb_model.pkl

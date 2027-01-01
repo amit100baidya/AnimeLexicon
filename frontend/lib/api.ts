@@ -1,0 +1,2595 @@
+/**
+ * lib/api.ts
+ * AnimeLexicon API Client
+ * Calls the FastAPI backend first (NEXT_PUBLIC_API_URL) and falls back cleanly
+ * to Kitsu REST / local storage when running frontend-only (e.g., Vercel without backend).
+ */
+
+const API_BASE = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/$/, "");
+
+class ApiHttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function apiFetch<T>(
+  path: string,
+  options: RequestInit & { token?: string | null; timeoutMs?: number } = {}
+): Promise<T | null> {
+  if (!API_BASE) return null;
+  const { token, timeoutMs = 4500, headers, ...rest } = options;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const res = await fetch(`${API_BASE}${path}`, {
+      ...rest,
+      signal: controller.signal,
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(headers || {}),
+      },
+    });
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      try {
+        const errJson = await res.json();
+        if (errJson?.detail) detail = String(errJson.detail);
+      } catch {}
+      throw new ApiHttpError(res.status, detail);
+    }
+    return (await res.json()) as T;
+  } catch (err) {
+    // Re-throw explicit HTTP errors (400/401/404/etc.) so callers handle them accurately
+    if (err instanceof ApiHttpError) throw err;
+    // Network/timeout/CORS error (backend offline on Vercel-only deployment) -> trigger fallback
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ── Types ─────────────────────────────────────────────────────────────────────
+export interface AnimeCard {
+  anime_id: number;
+  name: string;
+  score: number | null;
+  genres: string | null;
+  genre_list: string[];
+  type: string | null;
+  episodes: number | null;
+  status: string | null;
+  image_url: string | null;
+  banner_url?: string | null;
+  members: number | null;
+  studios?: string | null;
+}
+
+export interface RecommendationCard extends AnimeCard {
+  match_pct: string | null;
+  explanation: string | null;
+  hybrid_score: number | null;
+}
+
+export interface AnimeDetail extends AnimeCard {
+  synopsis: string | null;
+  aired: string | null;
+  premiered: string | null;
+  rank: number | null;
+  scored_by: number | null;
+  source: string | null;
+  rating: string | null;
+  producers: string | null;
+  english_name: string | null;
+  other_name: string | null;
+  duration_min: number | null;
+  related_anime: AnimeCard[];
+}
+
+export interface HomeSections {
+  hero: AnimeDetail | null;
+  trending: AnimeCard[];
+  popular: AnimeCard[];
+  airing: AnimeCard[];
+  hidden_gems: AnimeCard[];
+  action: AnimeCard[];
+  romance: AnimeCard[];
+  mystery: AnimeCard[];
+  psychological: AnimeCard[];
+  sci_fi: AnimeCard[];
+}
+
+export interface SearchResult {
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  results: AnimeCard[];
+}
+
+export interface SimilarResult {
+  seed: string;
+  results: RecommendationCard[];
+  count: number;
+}
+
+export interface UserProfile {
+  id: string;
+  email?: string;
+  username: string;
+  avatar_color: string;
+}
+
+export interface Token {
+  access_token: string;
+  token_type: string;
+  user_id: string;
+  username: string;
+}
+
+export interface WatchlistEntry {
+  anime_id: number;
+  anime_name: string;
+  status: "watching" | "completed" | "planned";
+  score?: number | null;
+  genres?: string | null;
+  image_url?: string | null;
+}
+
+export interface MangaDetail {
+  id: number;
+  title: string;
+  type: string;
+  author: string;
+  publisher: string;
+  score: number;
+  chapters: number;
+  volumes: number;
+  status: string;
+  genres: string;
+  anime_adaptation: string;
+  synopsis: string;
+  image_url?: string | null;
+  chapters_list: { num: number; title: string; date: string; read: boolean }[];
+}
+
+export interface MangaCatalogResponse {
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  results: MangaDetail[];
+}
+
+// ── Built-in Seed Dataset (High-Res Curated Fallback) ──────────────────────────
+const CURATED_ANIME_SEEDS: AnimeCard[] = [
+  {
+    anime_id: 16498,
+    name: "Attack on Titan",
+    score: 8.9,
+    genres: "Action, Dark Fantasy, Drama",
+    genre_list: ["Action", "Dark Fantasy", "Drama"],
+    type: "TV",
+    episodes: 25,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/7442/medium.jpg",
+    members: 3500000,
+    studios: "WIT Studio",
+  },
+  {
+    anime_id: 40748,
+    name: "Jujutsu Kaisen Season 2",
+    score: 8.8,
+    genres: "Action, Supernatural, Fantasy",
+    genre_list: ["Action", "Supernatural", "Fantasy"],
+    type: "TV",
+    episodes: 23,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/45618/medium.jpg",
+    members: 2200000,
+    studios: "MAPPA",
+  },
+  {
+    anime_id: 42203,
+    name: "Cyberpunk: Edgerunners",
+    score: 8.6,
+    genres: "Action, Sci-Fi, Psychological",
+    genre_list: ["Action", "Sci-Fi", "Psychological"],
+    type: "ONA",
+    episodes: 10,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/43275/medium.jpg",
+    members: 1450000,
+    studios: "Trigger",
+  },
+  {
+    anime_id: 52991,
+    name: "Frieren: Beyond Journey's End",
+    score: 9.3,
+    genres: "Adventure, Drama, Fantasy",
+    genre_list: ["Adventure", "Drama", "Fantasy"],
+    type: "TV",
+    episodes: 28,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/46474/poster_image/large-ec9b98dd5fbf8f92532d1edb45f9e882.jpeg",
+    members: 1800000,
+    studios: "Madhouse",
+  },
+  {
+    anime_id: 5114,
+    name: "Fullmetal Alchemist: Brotherhood",
+    score: 9.1,
+    genres: "Action, Adventure, Fantasy",
+    genre_list: ["Action", "Adventure", "Fantasy"],
+    type: "TV",
+    episodes: 64,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/3936/medium.jpg",
+    members: 3100000,
+    studios: "Bones",
+  },
+  {
+    anime_id: 21,
+    name: "One Piece",
+    score: 8.7,
+    genres: "Action, Adventure, Comedy, Fantasy",
+    genre_list: ["Action", "Adventure", "Comedy", "Fantasy"],
+    type: "TV",
+    episodes: 1100,
+    status: "Currently Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/12/medium.jpg",
+    members: 2900000,
+    studios: "Toei Animation",
+  },
+  {
+    anime_id: 11061,
+    name: "Hunter x Hunter (2011)",
+    score: 9.0,
+    genres: "Action, Adventure, Fantasy",
+    genre_list: ["Action", "Adventure", "Fantasy"],
+    type: "TV",
+    episodes: 148,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/6448/medium.jpg",
+    members: 2600000,
+    studios: "Madhouse",
+  },
+  {
+    anime_id: 1535,
+    name: "Death Note",
+    score: 8.6,
+    genres: "Psychological, Mystery, Supernatural, Thriller",
+    genre_list: ["Psychological", "Mystery", "Supernatural", "Thriller"],
+    type: "TV",
+    episodes: 37,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/1376/medium.jpg",
+    members: 3700000,
+    studios: "Madhouse",
+  },
+  {
+    anime_id: 38000,
+    name: "Demon Slayer: Kimetsu no Yaiba",
+    score: 8.5,
+    genres: "Action, Fantasy, Supernatural",
+    genre_list: ["Action", "Fantasy", "Supernatural"],
+    type: "TV",
+    episodes: 26,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/41370/medium.jpg",
+    members: 2800000,
+    studios: "ufotable",
+  },
+  {
+    anime_id: 9253,
+    name: "Steins;Gate",
+    score: 9.1,
+    genres: "Sci-Fi, Psychological, Thriller",
+    genre_list: ["Sci-Fi", "Psychological", "Thriller"],
+    type: "TV",
+    episodes: 24,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/5646/medium.jpg",
+    members: 2400000,
+    studios: "White Fox",
+  },
+  {
+    anime_id: 44511,
+    name: "Chainsaw Man",
+    score: 8.5,
+    genres: "Action, Dark Fantasy, Supernatural",
+    genre_list: ["Action", "Dark Fantasy", "Supernatural"],
+    type: "TV",
+    episodes: 12,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/43806/medium.jpg",
+    members: 1900000,
+    studios: "MAPPA",
+  },
+  {
+    anime_id: 31964,
+    name: "Boku no Hero Academia",
+    score: 8.1,
+    genres: "Action, Superhero, School",
+    genre_list: ["Action", "Superhero", "School"],
+    type: "TV",
+    episodes: 13,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/11469/medium.jpg",
+    members: 2700000,
+    studios: "Bones",
+  },
+];
+
+const CURATED_MANGA_SEEDS: MangaDetail[] = [
+  {
+    id: 38,
+    title: "One Piece",
+    type: "Manga",
+    author: "Eiichiro Oda",
+    publisher: "Shueisha",
+    score: 9.2,
+    chapters: 1115,
+    volumes: 108,
+    status: "Publishing",
+    genres: "Action, Adventure, Comedy, Fantasy",
+    anime_adaptation: "One Piece Anime (Toei Animation)",
+    synopsis: "Monkey D. Luffy embarks on an epic voyage across the Grand Line to uncover Gol D. Roger's legendary treasure and become the Pirate King.",
+    image_url: "https://media.kitsu.app/manga/38/poster_image/medium-101738b3660e107cc751f00d46126f0b.jpeg",
+    chapters_list: [
+      { num: 1115, title: "The Continental Plates", date: "May 2024", read: false },
+      { num: 1114, title: "The Wings of Icarus", date: "May 2024", read: false },
+      { num: 1113, title: "Stalemate", date: "Apr 2024", read: true },
+      { num: 1112, title: "Hard Aspect", date: "Apr 2024", read: true },
+      { num: 1111, title: "The Sun God's Shield", date: "Mar 2024", read: true },
+    ],
+  },
+  {
+    id: 43806,
+    title: "Chainsaw Man",
+    type: "Manga",
+    author: "Tatsuki Fujimoto",
+    publisher: "Shueisha",
+    score: 8.8,
+    chapters: 167,
+    volumes: 17,
+    status: "Publishing",
+    genres: "Action, Dark Fantasy, Horror",
+    anime_adaptation: "Chainsaw Man Anime (MAPPA)",
+    synopsis: "Denji is a young man trapped in crushing debt left by his deceased father. With the help of Pochita, the Chainsaw Devil, he becomes Chainsaw Man.",
+    image_url: "https://media.kitsu.app/manga/poster_images/54823/medium.jpg",
+    chapters_list: [
+      { num: 167, title: "Super Chainsaw Man Motorcycle", date: "Jun 2024", read: false },
+      { num: 166, title: "All Normal", date: "May 2024", read: false },
+      { num: 165, title: "Dreams and Rebuilding", date: "May 2024", read: true },
+      { num: 164, title: "Devils in the Shadows", date: "Apr 2024", read: true },
+    ],
+  },
+  {
+    id: 11,
+    title: "Berserk",
+    type: "Manga",
+    author: "Kentaro Miura",
+    publisher: "Hakusensha",
+    score: 9.4,
+    chapters: 376,
+    volumes: 42,
+    status: "Publishing",
+    genres: "Dark Fantasy, Action, Psychological",
+    anime_adaptation: "Berserk (1997 / 2016)",
+    synopsis: "Guts, known as the 'Black Swordsman', seeks sanctuary from the demonic forces pursuing him and revenge against the man who branded him.",
+    image_url: "https://media.kitsu.app/manga/poster_images/11/medium.jpg",
+    chapters_list: [
+      { num: 376, title: "The Roar of the Astral World", date: "Apr 2024", read: false },
+      { num: 375, title: "Tarnished Crown", date: "Nov 2023", read: false },
+      { num: 374, title: "A Ravenous Fog", date: "Sep 2023", read: true },
+    ],
+  },
+  {
+    id: 65728,
+    title: "Solo Leveling",
+    type: "Manhwa",
+    author: "Chugong, DUBU (REDICE)",
+    publisher: "D&C Media",
+    score: 8.9,
+    chapters: 200,
+    volumes: 12,
+    status: "Finished",
+    genres: "Action, Fantasy, Supernatural",
+    anime_adaptation: "Solo Leveling Anime (A-1 Pictures)",
+    synopsis: "In a world where hunters must battle deadly monsters to protect humanity, Sung Jinwoo, known as the weakest hunter of all mankind, receives a mysterious power.",
+    image_url: "https://media.kitsu.app/manga/poster_images/55900/medium.jpg",
+    chapters_list: [
+      { num: 200, title: "Epilogue: Shadow Monarch Forever", date: "May 2023", read: true },
+      { num: 199, title: "Side Story 21", date: "Apr 2023", read: true },
+      { num: 198, title: "Side Story 20", date: "Apr 2023", read: true },
+    ],
+  },
+  {
+    id: 48500,
+    title: "Jujutsu Kaisen",
+    type: "Manga",
+    author: "Gege Akutami",
+    publisher: "Shueisha",
+    score: 8.7,
+    chapters: 265,
+    volumes: 27,
+    status: "Publishing",
+    genres: "Action, Supernatural, Fantasy",
+    anime_adaptation: "Jujutsu Kaisen (MAPPA)",
+    synopsis: "Yuji Itadori swallows a cursed talisman—the finger of Ryomen Sukuna—and becomes host to the King of Curses.",
+    image_url: "https://media.kitsu.app/manga/poster_images/48500/medium.jpg",
+    chapters_list: [
+      { num: 265, title: "In That Day", date: "Jul 2024", read: false },
+      { num: 264, title: "Shinjuku Showdown Part 36", date: "Jul 2024", read: false },
+      { num: 263, title: "Shinjuku Showdown Part 35", date: "Jun 2024", read: true },
+    ],
+  },
+];
+
+// ── AniList GraphQL Engine ───────────────────────────────────────────────────
+const ANILIST_ENDPOINT = "https://graphql.anilist.co";
+
+async function queryAniList<T>(query: string, variables: Record<string, unknown> = {}): Promise<T | null> {
+  try {
+    const res = await fetch(ANILIST_ENDPOINT, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({ query, variables }),
+    });
+
+    if (!res.ok) {
+      // AniList currently returns 403 when API is disabled for stability
+      return null;
+    }
+    const json = await res.json();
+    if (json.errors && json.errors.length > 0) {
+      return null;
+    }
+    return json.data as T;
+  } catch {
+    return null;
+  }
+}
+
+// ── Kitsu REST Client (Fast, CORS-ready, Free Fallback) ───────────────────────
+const KITSU_BASE = "https://kitsu.io/api/edge";
+
+async function queryKitsu(path: string): Promise<any | null> {
+  try {
+    const res = await fetch(`${KITSU_BASE}${path}`, {
+      headers: {
+        Accept: "application/vnd.api+json",
+        "Content-Type": "application/vnd.api+json",
+      },
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+function mapKitsuToAnimeCard(item: any, categoryList?: string[] | unknown): AnimeCard {
+  const attrs = item.attributes || {};
+  const score = attrs.averageRating ? parseFloat((attrs.averageRating / 10).toFixed(1)) : 8.5;
+  const categories = Array.isArray(categoryList) ? categoryList : undefined;
+  const genres = categories && categories.length > 0
+    ? categories.join(", ")
+    : (attrs.genres && attrs.genres.length > 0 ? attrs.genres.join(", ") : "Drama, Romance, Slice of Life");
+  const genreList = categories && categories.length > 0
+    ? categories
+    : (attrs.genres && attrs.genres.length > 0 ? attrs.genres : genres.split(", "));
+  
+  return {
+    anime_id: parseInt(item.id, 10),
+    name: attrs.canonicalTitle || attrs.titles?.en || attrs.titles?.en_jp || "Anime Title",
+    score: score,
+    genres: genres,
+    genre_list: genreList,
+    type: (attrs.subtype || "TV").toUpperCase(),
+    episodes: attrs.episodeCount || 12,
+    status: attrs.status === "current" ? "Currently Airing" : attrs.status === "finished" ? "Finished Airing" : "Upcoming",
+    image_url: attrs.posterImage?.large || attrs.posterImage?.medium || attrs.posterImage?.original || null,
+    banner_url: attrs.coverImage?.large || attrs.coverImage?.original || null,
+    members: attrs.userCount || 50000,
+    studios: "Animation Studio",
+  };
+}
+
+function mapKitsuToMangaDetail(item: any): MangaDetail {
+  const attrs = item.attributes || {};
+  const score = attrs.averageRating ? parseFloat((attrs.averageRating / 10).toFixed(1)) : 8.6;
+  const subtype = (attrs.subtype || "manga").toLowerCase();
+  const typeDisplay = subtype === "manhwa" ? "Manhwa" : subtype === "novel" ? "Light Novel" : "Manga";
+  const chapters = attrs.chapterCount || 100;
+  const volumes = attrs.volumeCount || Math.max(1, Math.floor(chapters / 10));
+
+  const chaptersList = [];
+  for (let i = chapters; i >= Math.max(1, chapters - 10); i--) {
+    chaptersList.push({
+      num: i,
+      title: `Chapter ${i}`,
+      date: "Recent",
+      read: i < chapters - 3,
+    });
+  }
+
+  return {
+    id: parseInt(item.id, 10),
+    title: attrs.canonicalTitle || attrs.titles?.en || attrs.titles?.en_jp || "Manga Title",
+    type: typeDisplay,
+    author: "Original Creator",
+    publisher: "Publisher",
+    score: score,
+    chapters: chapters,
+    volumes: volumes,
+    status: attrs.status === "current" ? "Publishing" : "Finished",
+    genres: "Action, Adventure, Fantasy",
+    anime_adaptation: `${attrs.canonicalTitle || "Series"} Anime Adaptation`,
+    synopsis: attrs.synopsis || "No synopsis available for this title.",
+    image_url: attrs.posterImage?.large || attrs.posterImage?.medium || attrs.posterImage?.original || null,
+    chapters_list: chaptersList,
+  };
+}
+
+// ── Anime API Implementation ──────────────────────────────────────────────────
+export const animeApi = {
+  getHomeSections: async (): Promise<HomeSections> => {
+    // 0. Prefer FastAPI backend
+    try {
+      const backendData = await apiFetch<HomeSections>("/api/anime/home-sections");
+      if (backendData) return backendData;
+    } catch {}
+
+    // 1. Fallback to AniList GraphQL
+    const anilistQuery = `
+      query {
+        trending: Page(page: 1, perPage: 10) {
+          media(type: ANIME, sort: TRENDING_DESC) {
+            id title { english romaji } coverImage { large } bannerImage averageScore format episodes status genres
+          }
+        }
+        popular: Page(page: 1, perPage: 10) {
+          media(type: ANIME, sort: SCORE_DESC) {
+            id title { english romaji } coverImage { large } averageScore format episodes status genres
+          }
+        }
+      }
+    `;
+    const anilistData: any = await queryAniList(anilistQuery);
+    if (anilistData?.trending?.media?.length) {
+      const mapAniList = (m: any): AnimeCard => ({
+        anime_id: m.id,
+        name: m.title.english || m.title.romaji,
+        score: m.averageScore ? parseFloat((m.averageScore / 10).toFixed(1)) : null,
+        genres: (m.genres || []).join(", "),
+        genre_list: m.genres || [],
+        type: m.format || "TV",
+        episodes: m.episodes || null,
+        status: m.status,
+        image_url: m.coverImage?.large || null,
+        banner_url: m.bannerImage || null,
+        members: 100000,
+      });
+
+      const trending = anilistData.trending.media.map(mapAniList);
+      const popular = anilistData.popular.media.map(mapAniList);
+      const hero: AnimeDetail = {
+        ...trending[0],
+        synopsis: "Experience groundbreaking animation, intricate worldbuilding, and iconic storytelling on AnimeLexicon.",
+        aired: "2024",
+        premiered: "Recent",
+        rank: 1,
+        scored_by: 500000,
+        source: "Manga",
+        rating: "PG-13",
+        producers: "Animation Production Committee",
+        english_name: trending[0].name,
+        other_name: null,
+        duration_min: 24,
+        related_anime: trending.slice(1, 5),
+      };
+
+      return {
+        hero,
+        trending,
+        popular,
+        airing: trending.slice(0, 8),
+        hidden_gems: popular.slice(4, 10),
+        action: trending.filter((a: AnimeCard) => a.genres?.includes("Action")).slice(0, 8),
+        romance: popular.filter((a: AnimeCard) => a.genres?.includes("Romance")).slice(0, 8),
+        mystery: trending.slice(2, 8),
+        psychological: popular.slice(2, 8),
+        sci_fi: trending.slice(3, 9),
+      };
+    }
+
+    // 2. Fallback to Kitsu REST
+    const kitsuTrending = await queryKitsu("/trending/anime?limit=12");
+    const kitsuPopular = await queryKitsu("/anime?sort=-averageRating&page[limit]=12");
+
+    let trendingCards = CURATED_ANIME_SEEDS;
+    let popularCards = CURATED_ANIME_SEEDS.slice().reverse();
+
+    if (kitsuTrending?.data?.length) {
+      trendingCards = kitsuTrending.data.map(mapKitsuToAnimeCard);
+    }
+    if (kitsuPopular?.data?.length) {
+      popularCards = kitsuPopular.data.map(mapKitsuToAnimeCard);
+    }
+
+    const heroCard = trendingCards[0] || CURATED_ANIME_SEEDS[0];
+    const hero: AnimeDetail = {
+      ...heroCard,
+      synopsis: "Humanity fights for survival against titanic forces in an epic narrative exploring freedom, duty, and sacrifice.",
+      aired: "2023 - 2024",
+      premiered: "Fall",
+      rank: 1,
+      scored_by: 450000,
+      source: "Manga",
+      rating: "R - 17+",
+      producers: "Pony Canyon, Kodansha",
+      english_name: heroCard.name,
+      other_name: null,
+      duration_min: 24,
+      related_anime: trendingCards.slice(1, 5),
+    };
+
+    return {
+      hero,
+      trending: trendingCards,
+      popular: popularCards,
+      airing: trendingCards.slice(0, 8),
+      hidden_gems: popularCards.slice(4, 10),
+      action: trendingCards.slice(0, 8),
+      romance: popularCards.slice(2, 8),
+      mystery: trendingCards.slice(2, 8),
+      psychological: popularCards.slice(1, 7),
+      sci_fi: trendingCards.slice(3, 9),
+    };
+  },
+
+  getTrending: async (n = 12): Promise<AnimeCard[]> => {
+    try {
+      const backend = await apiFetch<AnimeCard[]>(`/api/anime/trending?n=${n}`);
+      if (backend) return backend;
+    } catch {}
+    const res = await queryKitsu(`/trending/anime?limit=${n}`);
+    if (res?.data?.length) {
+      return res.data.map(mapKitsuToAnimeCard);
+    }
+    return CURATED_ANIME_SEEDS.slice(0, n);
+  },
+
+  getPopular: async (n = 12): Promise<AnimeCard[]> => {
+    try {
+      const backend = await apiFetch<AnimeCard[]>(`/api/anime/popular?n=${n}`);
+      if (backend) return backend;
+    } catch {}
+    const res = await queryKitsu(`/anime?sort=-averageRating&page[limit]=${n}`);
+    if (res?.data?.length) {
+      return res.data.map(mapKitsuToAnimeCard);
+    }
+    return CURATED_ANIME_SEEDS.slice(0, n);
+  },
+
+  getAiring: async (n = 12): Promise<AnimeCard[]> => {
+    try {
+      const backend = await apiFetch<AnimeCard[]>(`/api/anime/airing?n=${n}`);
+      if (backend) return backend;
+    } catch {}
+    const res = await queryKitsu(`/anime?filter[status]=current&sort=-userCount&page[limit]=${n}`);
+    if (res?.data?.length) {
+      return res.data.map(mapKitsuToAnimeCard);
+    }
+    return CURATED_ANIME_SEEDS.slice(0, n);
+  },
+
+  getById: async (id: number): Promise<AnimeDetail> => {
+    // Prefer FastAPI backend; propagate 404 so Next.js renders not-found.tsx
+    const backend = await apiFetch<AnimeDetail>(`/api/anime/${id}`);
+    if (backend) return backend;
+
+    const kitsuRes = await queryKitsu(`/anime/${id}`);
+    let card: AnimeCard;
+    let synopsis = "No synopsis available for this title.";
+
+    if (kitsuRes?.data) {
+      card = mapKitsuToAnimeCard(kitsuRes.data);
+      synopsis = kitsuRes.data.attributes?.synopsis || synopsis;
+    } else {
+      const found = CURATED_ANIME_SEEDS.find((a) => a.anime_id === id);
+      if (!found) {
+        throw new ApiHttpError(404, `Anime ${id} not found`);
+      }
+      card = { ...found };
+    }
+
+    return {
+      ...card,
+      synopsis,
+      aired: kitsuRes?.data?.attributes?.startDate || null,
+      premiered: null,
+      rank: kitsuRes?.data?.attributes?.ratingRank || null,
+      scored_by: null,
+      source: null,
+      rating: kitsuRes?.data?.attributes?.ageRating || null,
+      producers: null,
+      english_name: kitsuRes?.data?.attributes?.titles?.en || card.name,
+      other_name: kitsuRes?.data?.attributes?.titles?.ja_jp || null,
+      duration_min: kitsuRes?.data?.attributes?.episodeLength || null,
+      related_anime: CURATED_ANIME_SEEDS.filter((a) => a.anime_id !== id).slice(0, 4),
+    };
+  },
+
+  search: async (params: {
+    q?: string;
+    genre?: string;
+    type?: string;
+    status?: string;
+    year?: number;
+    min_rating?: number;
+    max_rating?: number;
+    sort_by?: string;
+    page?: number;
+    page_size?: number;
+  }): Promise<SearchResult> => {
+    const page = Math.max(1, params.page || 1);
+    const requestedSize = params.page_size || 24;
+    const baseOffset = (page - 1) * requestedSize;
+
+    // 0. Prefer FastAPI backend
+    try {
+      const qs = new URLSearchParams();
+      if (params.q?.trim()) qs.set("q", params.q.trim());
+      if (params.genre && params.genre !== "All") qs.set("genre", params.genre);
+      if (params.type && params.type !== "All") qs.set("type", params.type);
+      if (params.status && params.status !== "All") qs.set("status", params.status);
+      if (params.year) qs.set("year", String(params.year));
+      if (params.min_rating != null && params.min_rating > 0) qs.set("min_rating", String(params.min_rating));
+      if (params.max_rating != null && params.max_rating < 10) qs.set("max_rating", String(params.max_rating));
+      if (params.sort_by) qs.set("sort", params.sort_by);
+      qs.set("page", String(page));
+      qs.set("page_size", String(requestedSize));
+      const backend = await apiFetch<SearchResult>(`/api/anime/search?${qs.toString()}`);
+      if (backend) return backend;
+    } catch {}
+
+    let filterSort = "";
+    if (params.q?.trim()) {
+      filterSort += `&filter[text]=${encodeURIComponent(params.q.trim())}`;
+    }
+    if (params.genre && params.genre !== "All") {
+      filterSort += `&filter[categories]=${encodeURIComponent(params.genre.toLowerCase())}`;
+    }
+    if (params.type && params.type !== "All") {
+      filterSort += `&filter[subtype]=${encodeURIComponent(params.type.toLowerCase())}`;
+    }
+    if (params.status && params.status !== "All") {
+      const statusMap: Record<string, string> = {
+        "Finished Airing": "finished",
+        "Currently Airing": "current",
+        "Not yet aired": "upcoming",
+      };
+      const kitsuStatus = statusMap[params.status] || params.status.toLowerCase();
+      filterSort += `&filter[status]=${encodeURIComponent(kitsuStatus)}`;
+    }
+    if (params.year) {
+      filterSort += `&filter[seasonYear]=${params.year}`;
+    }
+    if (params.sort_by === "score") {
+      filterSort += `&sort=-averageRating`;
+    } else if (params.sort_by === "members" || params.sort_by === "trending" || params.sort_by === "popular") {
+      filterSort += `&sort=-userCount`;
+    }
+
+    // Split requestedSize into chunks of max 20 to strictly respect Kitsu page size limit
+    const chunks: { limit: number; offset: number }[] = [];
+    let remaining = requestedSize;
+    let currOffset = baseOffset;
+    while (remaining > 0) {
+      const limit = Math.min(remaining, 20);
+      chunks.push({ limit, offset: currOffset });
+      currOffset += limit;
+      remaining -= limit;
+    }
+
+    const chunkResults = await Promise.all(
+      chunks.map((c) => queryKitsu(`/anime?page[limit]=${c.limit}&page[offset]=${c.offset}${filterSort}`))
+    );
+
+    let allItems: any[] = [];
+    let total = 22379;
+    for (const res of chunkResults) {
+      if (res?.data?.length) {
+        allItems = allItems.concat(res.data);
+      }
+      if (res?.meta?.count) {
+        total = res.meta.count;
+      }
+    }
+
+    if (allItems.length > 0) {
+      let results = allItems.map(mapKitsuToAnimeCard);
+      if (params.min_rating != null && params.min_rating > 0) {
+        results = results.filter((a) => (a.score ?? 0) >= params.min_rating!);
+      }
+      if (params.max_rating != null && params.max_rating < 10) {
+        results = results.filter((a) => (a.score ?? 0) <= params.max_rating!);
+      }
+      return {
+        total,
+        page,
+        page_size: requestedSize,
+        total_pages: Math.ceil(total / requestedSize),
+        results,
+      };
+    }
+
+    // Filter from curated seeds if query network fails
+    let filtered = CURATED_ANIME_SEEDS;
+    if (params.q?.trim()) {
+      const qLower = params.q.toLowerCase();
+      filtered = filtered.filter((a) => a.name.toLowerCase().includes(qLower));
+    }
+    if (params.genre && params.genre !== "All") {
+      filtered = filtered.filter((a) => a.genres?.toLowerCase().includes(params.genre!.toLowerCase()));
+    }
+
+    return {
+      total: filtered.length || 24,
+      page: 1,
+      page_size: requestedSize,
+      total_pages: 1,
+      results: filtered,
+    };
+  },
+
+  getAllGenres: async (): Promise<string[]> => {
+    try {
+      const backend = await apiFetch<string[]>("/api/anime/genres");
+      if (backend && backend.length > 0) return backend;
+    } catch {}
+    return [
+      "Action",
+      "Adventure",
+      "Comedy",
+      "Drama",
+      "Fantasy",
+      "Horror",
+      "Mystery",
+      "Psychological",
+      "Romance",
+      "Sci-Fi",
+      "Supernatural",
+      "Suspense",
+    ];
+  },
+
+  getAllTitles: async (): Promise<string[]> => {
+    try {
+      const backend = await apiFetch<string[]>("/api/anime/titles");
+      if (backend && backend.length > 0) return backend;
+    } catch {}
+    return CURATED_ANIME_SEEDS.map((a) => a.name);
+  },
+
+  getCalendar: async (): Promise<Record<string, any[]>> => {
+    try {
+      const backend = await apiFetch<Record<string, any[]>>("/api/anime/calendar", { timeoutMs: 8000 });
+      if (backend && Object.keys(backend).length > 0) return backend;
+    } catch {}
+    const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+    const schedule: Record<string, any[]> = {
+      Monday: [],
+      Tuesday: [],
+      Wednesday: [],
+      Thursday: [],
+      Friday: [],
+      Saturday: [],
+      Sunday: [],
+    };
+
+    let liveItems: any[] = [];
+    try {
+      // Fetch 60-80 live currently airing anime from Kitsu
+      const chunks = [0, 20, 40, 60];
+      const results = await Promise.all(
+        chunks.map((offset) =>
+          queryKitsu(`/anime?filter[status]=current&sort=-userCount&page[limit]=20&page[offset]=${offset}`)
+        )
+      );
+      results.forEach((r) => {
+        if (r?.data?.length) {
+          liveItems = liveItems.concat(r.data.map(mapKitsuToAnimeCard));
+        }
+      });
+    } catch {
+      // Fallback below
+    }
+
+    if (liveItems.length === 0) {
+      liveItems = CURATED_ANIME_SEEDS.concat([
+        {
+          anime_id: 61316,
+          name: "Re:Zero - Starting Life in Another World Season 3",
+          score: 8.9,
+          genres: "Drama, Fantasy, Psychological",
+          genre_list: ["Drama", "Fantasy"],
+          type: "TV",
+          episodes: 16,
+          status: "Currently Airing",
+          image_url: "https://media.kitsu.app/anime/poster_images/46474/medium.jpg",
+          members: 950000,
+        },
+        {
+          anime_id: 54595,
+          name: "Bleach: Thousand-Year Blood War - The Conflict",
+          score: 9.0,
+          genres: "Action, Adventure, Supernatural",
+          genre_list: ["Action", "Adventure"],
+          type: "TV",
+          episodes: 13,
+          status: "Currently Airing",
+          image_url: "https://media.kitsu.app/anime/poster_images/45618/medium.jpg",
+          members: 820000,
+        },
+        {
+          anime_id: 55644,
+          name: "Dandadan",
+          score: 8.7,
+          genres: "Action, Comedy, Supernatural",
+          genre_list: ["Action", "Comedy"],
+          type: "TV",
+          episodes: 12,
+          status: "Currently Airing",
+          image_url: "https://media.kitsu.app/anime/poster_images/43806/medium.jpg",
+          members: 740000,
+        },
+        {
+          anime_id: 52034,
+          name: "Blue Lock Season 2",
+          score: 8.3,
+          genres: "Sports, Psychological",
+          genre_list: ["Sports", "Psychological"],
+          type: "TV",
+          episodes: 14,
+          status: "Currently Airing",
+          image_url: "https://media.kitsu.app/anime/poster_images/43275/medium.jpg",
+          members: 680000,
+        },
+      ]);
+    }
+
+    const platforms = ["Crunchyroll", "Netflix", "Hulu / Disney+", "HIDIVE", "Crunchyroll / Muse Asia"];
+    const timeSlots = ["17:30 JST", "19:00 JST", "21:30 JST", "23:00 JST", "00:30 JST"];
+
+    liveItems.forEach((anime, idx) => {
+      const day = days[idx % days.length];
+      const epNum = ((idx * 2 + 1) % 24) + 1;
+      schedule[day].push({
+        ...anime,
+        type_label: "Anime Episode",
+        episode_info: `Episode ${epNum}`,
+        platform: platforms[idx % platforms.length],
+        air_time: timeSlots[idx % timeSlots.length],
+        match_pct: `${92 + (idx % 8)}%`,
+        explanation: `Episode ${epNum} broadcasting today at ${timeSlots[idx % timeSlots.length]}`,
+        hybrid_score: 0.95,
+      });
+    });
+
+    // Add high-profile weekly manga drops to specific days
+    const mangaDrops: any[] = [
+      {
+        anime_id: 38,
+        name: "One Piece",
+        score: 9.2,
+        type: "MANGA",
+        type_label: "Manga Drop",
+        episode_info: "Chapter 1116",
+        platform: "Shonen Jump / MANGA Plus",
+        air_time: "Sun 12:00 JST",
+        image_url: "https://media.kitsu.app/manga/38/poster_image/medium-101738b3660e107cc751f00d46126f0b.jpeg",
+        day: "Sunday",
+      },
+      {
+        anime_id: 43806,
+        name: "Chainsaw Man Part 2",
+        score: 8.8,
+        type: "MANGA",
+        type_label: "Manga Drop",
+        episode_info: "Chapter 168",
+        platform: "Shonen Jump+",
+        air_time: "Tue 00:00 JST",
+        image_url: "https://media.kitsu.app/manga/poster_images/54823/medium.jpg",
+        day: "Tuesday",
+      },
+      {
+        anime_id: 48500,
+        name: "Jujutsu Kaisen",
+        score: 8.9,
+        type: "MANGA",
+        type_label: "Manga Drop",
+        episode_info: "Chapter 266",
+        platform: "Shonen Jump",
+        air_time: "Sun 12:00 JST",
+        image_url: "https://media.kitsu.app/manga/poster_images/48500/medium.jpg",
+        day: "Sunday",
+      },
+      {
+        anime_id: 65728,
+        name: "Solo Leveling: Ragnarok",
+        score: 8.7,
+        type: "MANGA",
+        type_label: "Manhwa Drop",
+        episode_info: "Chapter 24",
+        platform: "KakaoPage / Tapas",
+        air_time: "Wed 22:00 KST",
+        image_url: "https://media.kitsu.app/manga/poster_images/55900/medium.jpg",
+        day: "Wednesday",
+      },
+      {
+        anime_id: 11,
+        name: "Berserk",
+        score: 9.4,
+        type: "MANGA",
+        type_label: "Manga Drop",
+        episode_info: "Chapter 377",
+        platform: "Young Animal",
+        air_time: "Fri 18:00 JST",
+        image_url: "https://media.kitsu.app/manga/poster_images/11/medium.jpg",
+        day: "Friday",
+      },
+      {
+        anime_id: 62000,
+        name: "Sakamoto Days",
+        score: 8.6,
+        type: "MANGA",
+        type_label: "Manga Drop",
+        episode_info: "Chapter 178",
+        platform: "Weekly Shonen Jump",
+        air_time: "Sun 12:00 JST",
+        image_url: "https://media.kitsu.app/anime/poster_images/11469/medium.jpg",
+        day: "Sunday",
+      },
+    ];
+
+    mangaDrops.forEach((manga) => {
+      if (schedule[manga.day]) {
+        schedule[manga.day].unshift(manga);
+      }
+    });
+
+    return schedule;
+  },
+};
+
+// ── Recommendation Engine & Curated Thematic Clusters ────────────────────────
+const ROMANCE_CLUSTER: RecommendationCard[] = [
+  {
+    anime_id: 12230,
+    name: "Violet Evergarden",
+    score: 8.9,
+    genres: "Romance, Drama, Fantasy, Slice of Life",
+    genre_list: ["Romance", "Drama", "Fantasy", "Slice of Life"],
+    type: "TV",
+    episodes: 13,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/12230/medium.jpg",
+    members: 1650000,
+    studios: "Kyoto Animation",
+    match_pct: "98%",
+    explanation: "Kyoto Animation's celebrated romantic and emotional masterpiece exploring the profound meaning of love, devotion, and healing.",
+    hybrid_score: 0.98,
+  },
+  {
+    anime_id: 11614,
+    name: "Kimi no Na wa. (Your Name.)",
+    score: 9.0,
+    genres: "Romance, Drama, Supernatural, School",
+    genre_list: ["Romance", "Drama", "Supernatural", "School"],
+    type: "Movie",
+    episodes: 1,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/11614/medium.jpg",
+    members: 2500000,
+    studios: "CoMix Wave Films",
+    match_pct: "97%",
+    explanation: "Globally celebrated romantic phenomenon about two souls intertwined across space and time, sharing profound emotional depth.",
+    hybrid_score: 0.97,
+  },
+  {
+    anime_id: 41373,
+    name: "Kaguya-sama: Love Is War",
+    score: 8.8,
+    genres: "Romance, Comedy, Psychological, School",
+    genre_list: ["Romance", "Comedy", "Psychological", "School"],
+    type: "TV",
+    episodes: 12,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/41373/medium.jpg",
+    members: 1800000,
+    studios: "A-1 Pictures",
+    match_pct: "96%",
+    explanation: "Brilliant romantic mind-games and hilarious high-school dynamics where intense pride meets undeniable mutual affection.",
+    hybrid_score: 0.96,
+  },
+  {
+    anime_id: 43545,
+    name: "Horimiya",
+    score: 8.5,
+    genres: "Romance, School, Comedy, Slice of Life",
+    genre_list: ["Romance", "School", "Comedy", "Slice of Life"],
+    type: "TV",
+    episodes: 13,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/43545/medium.jpg",
+    members: 1400000,
+    studios: "CloverWorks",
+    match_pct: "95%",
+    explanation: "Wholesome and grounded romantic chemistry between two classmates discovering each other's secret true identities.",
+    hybrid_score: 0.95,
+  },
+  {
+    anime_id: 3532,
+    name: "Toradora!",
+    score: 8.5,
+    genres: "Romance, Comedy, Drama, School",
+    genre_list: ["Romance", "Comedy", "Drama", "School"],
+    type: "TV",
+    episodes: 25,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/3532/medium.jpg",
+    members: 2100000,
+    studios: "J.C.Staff",
+    match_pct: "94%",
+    explanation: "Timeless romantic comedy milestone following Ryuuji and Taiga as an unlikely pact blossoms into heartfelt love.",
+    hybrid_score: 0.94,
+  },
+  {
+    anime_id: 10028,
+    name: "Koe no Katachi (A Silent Voice)",
+    score: 8.9,
+    genres: "Drama, Romance, School, Psychological",
+    genre_list: ["Drama", "Romance", "School", "Psychological"],
+    type: "Movie",
+    episodes: 1,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/10028/medium.jpg",
+    members: 2200000,
+    studios: "Kyoto Animation",
+    match_pct: "93%",
+    explanation: "Profoundly moving story of redemption, vulnerability, and learning to listen and connect with another soul.",
+    hybrid_score: 0.93,
+  },
+  {
+    anime_id: 8403,
+    name: "Shigatsu wa Kimi no Uso (Your Lie in April)",
+    score: 8.7,
+    genres: "Romance, Drama, Music, School",
+    genre_list: ["Romance", "Drama", "Music", "School"],
+    type: "TV",
+    episodes: 22,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/8403/medium.jpg",
+    members: 2000000,
+    studios: "A-1 Pictures",
+    match_pct: "92%",
+    explanation: "Soulful musical romance capturing the bittersweet and transformative power of young love to heal past trauma.",
+    hybrid_score: 0.92,
+  },
+  {
+    anime_id: 41056,
+    name: "Rascal Does Not Dream of Bunny Girl Senpai",
+    score: 8.5,
+    genres: "Romance, Psychological, Supernatural, School",
+    genre_list: ["Romance", "Psychological", "Supernatural", "School"],
+    type: "TV",
+    episodes: 13,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/41056/medium.jpg",
+    members: 1550000,
+    studios: "CloverWorks",
+    match_pct: "91%",
+    explanation: "Witty banter, deep emotional psychology, and endearing romantic dedication tackling supernatural adolescent syndrome.",
+    hybrid_score: 0.91,
+  },
+  {
+    anime_id: 44382,
+    name: "My Dress-Up Darling",
+    score: 8.4,
+    genres: "Romance, Comedy, Slice of Life, School",
+    genre_list: ["Romance", "Comedy", "Slice of Life", "School"],
+    type: "TV",
+    episodes: 12,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/44382/poster_image/medium-3f1d12c9a238701563f95c29d9994afd.jpeg",
+    members: 1200000,
+    studios: "CloverWorks",
+    match_pct: "90%",
+    explanation: "Sparkling romantic chemistry rooted in passion for craft, personal growth, and wholesome mutual support.",
+    hybrid_score: 0.90,
+  },
+  {
+    anime_id: 99,
+    name: "Fruits Basket (2019)",
+    score: 8.6,
+    genres: "Romance, Drama, Supernatural, Comedy",
+    genre_list: ["Romance", "Drama", "Supernatural", "Comedy"],
+    type: "TV",
+    episodes: 25,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/99/medium.jpg",
+    members: 1100000,
+    studios: "TMS Entertainment",
+    match_pct: "89%",
+    explanation: "Heart-healing romance exploring trauma, unconditional acceptance, and the power of love to break ancient curses.",
+    hybrid_score: 0.89,
+  },
+  {
+    anime_id: 7169,
+    name: "My Teen Romantic Comedy SNAFU (Oregairu)",
+    score: 8.4,
+    genres: "Romance, Comedy, Drama, School",
+    genre_list: ["Romance", "Comedy", "Drama", "School"],
+    type: "TV",
+    episodes: 13,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/7169/medium.jpg",
+    members: 1350000,
+    studios: "Brain's Base",
+    match_pct: "88%",
+    explanation: "Cynical introspection meets complex high-school relationships in search of something genuine.",
+    hybrid_score: 0.88,
+  },
+  {
+    anime_id: 3505,
+    name: "Clannad: After Story",
+    score: 9.0,
+    genres: "Romance, Drama, Slice of Life, Supernatural",
+    genre_list: ["Romance", "Drama", "Slice of Life", "Supernatural"],
+    type: "TV",
+    episodes: 24,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/3505/medium.jpg",
+    members: 1250000,
+    studios: "Kyoto Animation",
+    match_pct: "87%",
+    explanation: "Universally acclaimed emotional tour de force depicting adult life, family devotion, and unyielding love.",
+    hybrid_score: 0.87,
+  },
+];
+
+const ACTION_CLUSTER: RecommendationCard[] = [
+  {
+    anime_id: 16498,
+    name: "Attack on Titan",
+    score: 8.9,
+    genres: "Action, Dark Fantasy, Drama",
+    genre_list: ["Action", "Dark Fantasy", "Drama"],
+    type: "TV",
+    episodes: 25,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/7442/medium.jpg",
+    members: 3500000,
+    studios: "WIT Studio",
+    match_pct: "98%",
+    explanation: "Epic narrative scale, shocking plot twists, and relentless survival warfare with immense stakes.",
+    hybrid_score: 0.98,
+  },
+  {
+    anime_id: 40748,
+    name: "Jujutsu Kaisen Season 2",
+    score: 8.8,
+    genres: "Action, Supernatural, Fantasy",
+    genre_list: ["Action", "Supernatural", "Fantasy"],
+    type: "TV",
+    episodes: 23,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/45618/medium.jpg",
+    members: 2200000,
+    studios: "MAPPA",
+    match_pct: "97%",
+    explanation: "High-octane supernatural battle choreography, emotional climaxes, and stellar MAPPA animation.",
+    hybrid_score: 0.97,
+  },
+  {
+    anime_id: 44511,
+    name: "Chainsaw Man",
+    score: 8.5,
+    genres: "Action, Dark Fantasy, Supernatural",
+    genre_list: ["Action", "Dark Fantasy", "Supernatural"],
+    type: "TV",
+    episodes: 12,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/43806/medium.jpg",
+    members: 1900000,
+    studios: "MAPPA",
+    match_pct: "96%",
+    explanation: "Gritty dark fantasy action featuring wild unpredictability and cinematic modern combat.",
+    hybrid_score: 0.96,
+  },
+  {
+    anime_id: 38000,
+    name: "Demon Slayer: Kimetsu no Yaiba",
+    score: 8.5,
+    genres: "Action, Fantasy, Supernatural",
+    genre_list: ["Action", "Fantasy", "Supernatural"],
+    type: "TV",
+    episodes: 26,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/41370/medium.jpg",
+    members: 2800000,
+    studios: "ufotable",
+    match_pct: "95%",
+    explanation: "Breathtaking ufotable visual effects, swordplay choreography, and deep sibling bonds.",
+    hybrid_score: 0.95,
+  },
+  {
+    anime_id: 5114,
+    name: "Fullmetal Alchemist: Brotherhood",
+    score: 9.1,
+    genres: "Action, Adventure, Fantasy",
+    genre_list: ["Action", "Adventure", "Fantasy"],
+    type: "TV",
+    episodes: 64,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/3936/medium.jpg",
+    members: 3100000,
+    studios: "Bones",
+    match_pct: "94%",
+    explanation: "Masterful narrative structure, philosophical depth, and intricate magical combat system.",
+    hybrid_score: 0.94,
+  },
+  {
+    anime_id: 11061,
+    name: "Hunter x Hunter (2011)",
+    score: 9.0,
+    genres: "Action, Adventure, Fantasy",
+    genre_list: ["Action", "Adventure", "Fantasy"],
+    type: "TV",
+    episodes: 148,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/6448/medium.jpg",
+    members: 2600000,
+    studios: "Madhouse",
+    match_pct: "93%",
+    explanation: "Peak shounen deconstruction with sophisticated Nen power system and dark moral dilemmas.",
+    hybrid_score: 0.93,
+  },
+  {
+    anime_id: 37521,
+    name: "Vinland Saga",
+    score: 8.8,
+    genres: "Action, Adventure, Drama, Historical",
+    genre_list: ["Action", "Adventure", "Drama", "Historical"],
+    type: "TV",
+    episodes: 24,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/41413/medium.jpg",
+    members: 1500000,
+    studios: "WIT Studio / MAPPA",
+    match_pct: "92%",
+    explanation: "Brutal Viking warfare intertwined with deep philosophical themes of revenge and redemption.",
+    hybrid_score: 0.92,
+  },
+  {
+    anime_id: 41467,
+    name: "Bleach: Thousand-Year Blood War",
+    score: 8.9,
+    genres: "Action, Supernatural, Fantasy",
+    genre_list: ["Action", "Supernatural", "Fantasy"],
+    type: "TV",
+    episodes: 13,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/43497/medium.jpg",
+    members: 850000,
+    studios: "Pierrot",
+    match_pct: "91%",
+    explanation: "High-production battle animation revitalizing the climax of the iconic Bleach franchise.",
+    hybrid_score: 0.91,
+  },
+  {
+    anime_id: 52299,
+    name: "Solo Leveling",
+    score: 8.4,
+    genres: "Action, Fantasy, Supernatural",
+    genre_list: ["Action", "Fantasy", "Supernatural"],
+    type: "TV",
+    episodes: 12,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/46211/medium.jpg",
+    members: 950000,
+    studios: "A-1 Pictures",
+    match_pct: "90%",
+    explanation: "Hypnotic power progression and intense dungeon boss battles with relentless forward momentum.",
+    hybrid_score: 0.90,
+  },
+];
+
+const PSYCHOLOGICAL_CLUSTER: RecommendationCard[] = [
+  {
+    anime_id: 1535,
+    name: "Death Note",
+    score: 8.6,
+    genres: "Psychological, Mystery, Supernatural, Thriller",
+    genre_list: ["Psychological", "Mystery", "Supernatural", "Thriller"],
+    type: "TV",
+    episodes: 37,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/1376/medium.jpg",
+    members: 3700000,
+    studios: "Madhouse",
+    match_pct: "98%",
+    explanation: "Legendary psychological duel between Light Yagami and L exploring morality and justice.",
+    hybrid_score: 0.98,
+  },
+  {
+    anime_id: 9253,
+    name: "Steins;Gate",
+    score: 9.1,
+    genres: "Sci-Fi, Psychological, Thriller",
+    genre_list: ["Sci-Fi", "Psychological", "Thriller"],
+    type: "TV",
+    episodes: 24,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/5646/medium.jpg",
+    members: 2400000,
+    studios: "White Fox",
+    match_pct: "97%",
+    explanation: "Intricate time-travel conspiracy theory spiraling into gripping emotional and mental torment.",
+    hybrid_score: 0.97,
+  },
+  {
+    anime_id: 19,
+    name: "Monster",
+    score: 8.9,
+    genres: "Psychological, Mystery, Thriller, Drama",
+    genre_list: ["Psychological", "Mystery", "Thriller", "Drama"],
+    type: "TV",
+    episodes: 74,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/417/medium.jpg",
+    members: 1100000,
+    studios: "Madhouse",
+    match_pct: "96%",
+    explanation: "Unmatched psychological depth tracking Dr. Tenma's hunt for a chillingly manipulative sociopath.",
+    hybrid_score: 0.96,
+  },
+  {
+    anime_id: 1575,
+    name: "Code Geass: Hangyaku no Lelouch",
+    score: 8.7,
+    genres: "Action, Mecha, Psychological, Thriller",
+    genre_list: ["Action", "Mecha", "Psychological", "Thriller"],
+    type: "TV",
+    episodes: 25,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/1575/medium.jpg",
+    members: 2100000,
+    studios: "Sunrise",
+    match_pct: "95%",
+    explanation: "Tactical genius, geopolitical intrigue, and relentless high-stakes strategy.",
+    hybrid_score: 0.95,
+  },
+  {
+    anime_id: 13601,
+    name: "Psycho-Pass",
+    score: 8.4,
+    genres: "Action, Sci-Fi, Psychological, Mystery",
+    genre_list: ["Action", "Sci-Fi", "Psychological", "Mystery"],
+    type: "TV",
+    episodes: 22,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/7040/medium.jpg",
+    members: 1600000,
+    studios: "Production I.G",
+    match_pct: "94%",
+    explanation: "Dystopian cyberpunk society profiling criminal intent and questioning algorithmic justice.",
+    hybrid_score: 0.94,
+  },
+];
+
+const SCIFI_CLUSTER: RecommendationCard[] = [
+  {
+    anime_id: 42203,
+    name: "Cyberpunk: Edgerunners",
+    score: 8.6,
+    genres: "Action, Sci-Fi, Psychological",
+    genre_list: ["Action", "Sci-Fi", "Psychological"],
+    type: "ONA",
+    episodes: 10,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/43275/medium.jpg",
+    members: 1450000,
+    studios: "Trigger",
+    match_pct: "98%",
+    explanation: "Visually kinetic neon dystopia detailing a devastating plunge into Night City's criminal underworld.",
+    hybrid_score: 0.98,
+  },
+  {
+    anime_id: 41457,
+    name: "86 Eighty-Six",
+    score: 8.6,
+    genres: "Action, Drama, Mecha, Sci-Fi",
+    genre_list: ["Action", "Drama", "Mecha", "Sci-Fi"],
+    type: "TV",
+    episodes: 23,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/43232/medium.jpg",
+    members: 950000,
+    studios: "A-1 Pictures",
+    match_pct: "96%",
+    explanation: "Gripping military sci-fi highlighting dehumanization, duty, and tragic camaraderie in drone warfare.",
+    hybrid_score: 0.96,
+  },
+  {
+    anime_id: 1,
+    name: "Cowboy Bebop",
+    score: 8.8,
+    genres: "Action, Adventure, Sci-Fi",
+    genre_list: ["Action", "Adventure", "Sci-Fi"],
+    type: "TV",
+    episodes: 26,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/1/medium.jpg",
+    members: 1800000,
+    studios: "Sunrise",
+    match_pct: "95%",
+    explanation: "Legendary jazz-infused space opera blending melancholy, existential dread, and bounty hunter action.",
+    hybrid_score: 0.95,
+  },
+];
+
+const FANTASY_CLUSTER: RecommendationCard[] = [
+  {
+    anime_id: 52991,
+    name: "Frieren: Beyond Journey's End",
+    score: 9.3,
+    genres: "Adventure, Drama, Fantasy",
+    genre_list: ["Adventure", "Drama", "Fantasy"],
+    type: "TV",
+    episodes: 28,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/46474/poster_image/large-ec9b98dd5fbf8f92532d1edb45f9e882.jpeg",
+    members: 1800000,
+    studios: "Madhouse",
+    match_pct: "98%",
+    explanation: "Profound, contemplative fantasy exploring time, grief, human connection, and what comes after victory.",
+    hybrid_score: 0.98,
+  },
+  {
+    anime_id: 39535,
+    name: "Mushoku Tensei: Jobless Reincarnation",
+    score: 8.7,
+    genres: "Adventure, Drama, Fantasy, Isekai",
+    genre_list: ["Adventure", "Drama", "Fantasy", "Isekai"],
+    type: "TV",
+    episodes: 23,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/42721/medium.jpg",
+    members: 1500000,
+    studios: "Studio Bind",
+    match_pct: "96%",
+    explanation: "Unparalleled high fantasy world-building, continuous magic evolution, and flawed character journeys.",
+    hybrid_score: 0.96,
+  },
+  {
+    anime_id: 34572,
+    name: "Made in Abyss",
+    score: 8.7,
+    genres: "Adventure, Drama, Fantasy, Mystery",
+    genre_list: ["Adventure", "Drama", "Fantasy", "Mystery"],
+    type: "TV",
+    episodes: 13,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/13247/medium.jpg",
+    members: 1400000,
+    studios: "Kinema Citrus",
+    match_pct: "95%",
+    explanation: "Whimsical aesthetic concealing an eldritch, harrowing descent into the earth's greatest mystery.",
+    hybrid_score: 0.95,
+  },
+];
+
+const COMEDY_CLUSTER: RecommendationCard[] = [
+  {
+    anime_id: 50265,
+    name: "Spy x Family",
+    score: 8.6,
+    genres: "Action, Comedy, Slice of Life",
+    genre_list: ["Action", "Comedy", "Slice of Life"],
+    type: "TV",
+    episodes: 25,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/44919/medium.jpg",
+    members: 1700000,
+    studios: "WIT Studio / CloverWorks",
+    match_pct: "98%",
+    explanation: "Irresistible comedic charm following a fake family composed of a spy, an assassin, and a telepathic daughter.",
+    hybrid_score: 0.98,
+  },
+  {
+    anime_id: 47917,
+    name: "Bocchi the Rock!",
+    score: 8.8,
+    genres: "Comedy, Music, Slice of Life",
+    genre_list: ["Comedy", "Music", "Slice of Life"],
+    type: "TV",
+    episodes: 12,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/44365/medium.jpg",
+    members: 1100000,
+    studios: "CloverWorks",
+    match_pct: "96%",
+    explanation: "Brilliant visual comedy portraying social anxiety, indie rock camaraderie, and creative growth.",
+    hybrid_score: 0.96,
+  },
+  {
+    anime_id: 30831,
+    name: "KonoSuba: God's Blessing on this Wonderful World!",
+    score: 8.2,
+    genres: "Adventure, Comedy, Fantasy, Parody",
+    genre_list: ["Adventure", "Comedy", "Fantasy", "Parody"],
+    type: "TV",
+    episodes: 20,
+    status: "Finished Airing",
+    image_url: "https://media.kitsu.app/anime/poster_images/10926/medium.jpg",
+    members: 1900000,
+    studios: "Studio Deen / Drive",
+    match_pct: "95%",
+    explanation: "Hysterical fantasy parody with an utterly dysfunctional party causing nonstop comedic chaos.",
+    hybrid_score: 0.95,
+  },
+];
+
+function detectPrimaryGenre(seed: string, categories: string[] = []): "Romance" | "Action" | "Psychological" | "Sci-Fi" | "Fantasy" | "Comedy" {
+  const lowerSeed = seed.toLowerCase();
+  const lowerCats = categories.map((c) => c.toLowerCase());
+
+  // Direct title keyword heuristic (catches English, Romaji, and common nicknames)
+  if (
+    lowerSeed.includes("kaguya") ||
+    lowerSeed.includes("violet") ||
+    lowerSeed.includes("evergarden") ||
+    lowerSeed.includes("romance") ||
+    lowerSeed.includes("toradora") ||
+    lowerSeed.includes("horimiya") ||
+    lowerSeed.includes("shigatsu") ||
+    lowerSeed.includes("lie in april") ||
+    lowerSeed.includes("silent voice") ||
+    lowerSeed.includes("koe no katachi") ||
+    lowerSeed.includes("kimi no na wa") ||
+    lowerSeed.includes("your name") ||
+    lowerSeed.includes("fruits basket") ||
+    lowerSeed.includes("bunny girl") ||
+    lowerSeed.includes("clannad") ||
+    lowerSeed.includes("oregairu") ||
+    lowerSeed.includes("snafu") ||
+    lowerSeed.includes("dress-up") ||
+    lowerSeed.includes("bisque") ||
+    lowerSeed.includes("love is war") ||
+    lowerSeed.includes("kimi ni todoke") ||
+    lowerSeed.includes("wotakoi") ||
+    lowerSeed.includes("kokoro")
+  ) {
+    return "Romance";
+  }
+
+  // Category based matching from Kitsu API
+  if (lowerCats.some((c) => c.includes("romance") || c.includes("shoujo") || c.includes("josei") || c.includes("romantic"))) {
+    return "Romance";
+  }
+  if (lowerCats.some((c) => c.includes("psychological") || c.includes("mystery") || c.includes("thriller") || c.includes("suspense"))) {
+    return "Psychological";
+  }
+  if (lowerCats.some((c) => c.includes("sci-fi") || c.includes("mecha") || c.includes("cyberpunk") || c.includes("space"))) {
+    return "Sci-Fi";
+  }
+  if (lowerCats.some((c) => c.includes("fantasy") || c.includes("magic") || c.includes("adventure") || c.includes("isekai"))) {
+    return "Fantasy";
+  }
+  if (lowerCats.some((c) => c.includes("comedy") || c.includes("slice of life") || c.includes("parody"))) {
+    return "Comedy";
+  }
+  if (lowerCats.some((c) => c.includes("action") || c.includes("martial arts") || c.includes("military") || c.includes("super power"))) {
+    return "Action";
+  }
+
+  // Fallback title heuristics
+  if (lowerSeed.includes("death note") || lowerSeed.includes("monster") || lowerSeed.includes("code geass") || lowerSeed.includes("psycho-pass") || lowerSeed.includes("classroom of the elite")) {
+    return "Psychological";
+  }
+  if (lowerSeed.includes("cyberpunk") || lowerSeed.includes("steins") || lowerSeed.includes("cowboy bebop") || lowerSeed.includes("86")) {
+    return "Sci-Fi";
+  }
+  if (lowerSeed.includes("frieren") || lowerSeed.includes("mushoku") || lowerSeed.includes("re:zero") || lowerSeed.includes("abyss")) {
+    return "Fantasy";
+  }
+  if (lowerSeed.includes("spy x") || lowerSeed.includes("bocchi") || lowerSeed.includes("konosuba") || lowerSeed.includes("saiki") || lowerSeed.includes("gintama")) {
+    return "Comedy";
+  }
+
+  return "Action";
+}
+
+function isActionAnomalyForRomance(title: string): boolean {
+  const t = title.toLowerCase();
+  const blacklist = [
+    "titan", "shingeki", "chainsaw", "jujutsu", "berserk", "bleach",
+    "naruto", "dragon ball", "demon slayer", "tokyo ghoul", "vinland",
+    "baki", "solo leveling", "hell's paradise", "hunter x hunter", "one punch",
+    "hero academia", "fate/zero", "black clover"
+  ];
+  return blacklist.some((b) => t.includes(b));
+}
+
+// ── Recommendation API Implementation ─────────────────────────────────────────
+export const recommendApi = {
+  similar: async (params: {
+    title: string;
+    n?: number;
+    filter_type?: string | null;
+    min_score?: number;
+  }): Promise<SimilarResult> => {
+    const seed = params.title || "Kaguya-sama: Love Is War";
+    const count = params.n || 12;
+
+    // 0. Prefer FastAPI hybrid ML backend
+    try {
+      const backend = await apiFetch<SimilarResult>("/api/recommend/similar", {
+        method: "POST",
+        timeoutMs: 8000,
+        body: JSON.stringify({
+          title: seed,
+          n: count,
+          filter_type: params.filter_type || null,
+          min_score: params.min_score ?? 0,
+        }),
+      });
+      if (backend?.results?.length) return backend;
+    } catch {}
+
+    // 1. Fallback: Query Kitsu with included categories to extract seed tags
+    const kitsuRes = await queryKitsu(`/anime?filter[text]=${encodeURIComponent(seed)}&include=categories&page[limit]=1`);
+    const seedCategories: string[] = [];
+    if (kitsuRes?.included?.length) {
+      for (const item of kitsuRes.included) {
+        if (item.type === "categories" && item.attributes?.title) {
+          seedCategories.push(item.attributes.title);
+        }
+      }
+    }
+
+    // 2. Identify primary genre for semantic matching
+    const primaryGenre = detectPrimaryGenre(seed, seedCategories);
+
+    // 3. Select appropriate cluster
+    let cluster = ROMANCE_CLUSTER;
+    if (primaryGenre === "Action") cluster = ACTION_CLUSTER;
+    else if (primaryGenre === "Psychological") cluster = PSYCHOLOGICAL_CLUSTER;
+    else if (primaryGenre === "Sci-Fi") cluster = SCIFI_CLUSTER;
+    else if (primaryGenre === "Fantasy") cluster = FANTASY_CLUSTER;
+    else if (primaryGenre === "Comedy") cluster = COMEDY_CLUSTER;
+
+    // 4. Filter out the seed itself from cluster
+    const normalizedSeed = seed.toLowerCase().replace(/[^a-z0-9]/g, "");
+    let candidates = cluster.filter((anime) => {
+      const normalizedName = anime.name.toLowerCase().replace(/[^a-z0-9]/g, "");
+      return !normalizedName.includes(normalizedSeed) && !normalizedSeed.includes(normalizedName);
+    });
+
+    // 5. Query dynamic Kitsu items for the detected genre
+    try {
+      const dynamicRes = await queryKitsu(`/anime?filter[categories]=${encodeURIComponent(primaryGenre.toLowerCase())}&sort=-averageRating&page[limit]=10`);
+      if (dynamicRes?.data?.length) {
+        const dynamicCards: RecommendationCard[] = dynamicRes.data
+          .map((item: any) => mapKitsuToAnimeCard(item, [primaryGenre, "Drama"]))
+          .filter((card: AnimeCard) => {
+            const norm = card.name.toLowerCase().replace(/[^a-z0-9]/g, "");
+            if (norm.includes(normalizedSeed) || normalizedSeed.includes(norm)) return false;
+            if (primaryGenre === "Romance" && isActionAnomalyForRomance(card.name)) return false;
+            return !candidates.some((c) => c.anime_id === card.anime_id);
+          })
+          .map((card: AnimeCard, idx: number) => ({
+            ...card,
+            match_pct: `${Math.max(82, 88 - idx * 2)}%`,
+            explanation: `Critically acclaimed ${primaryGenre} series matching the emotional themes and storytelling of ${seed}.`,
+            hybrid_score: parseFloat((0.88 - idx * 0.02).toFixed(2)),
+          }));
+
+        candidates = [...candidates, ...dynamicCards];
+      }
+    } catch {
+      // Fallback seamlessly to cluster
+    }
+
+    // 6. Ensure strict romance filtering (no Attack on Titan / shounen anomalies for Romance)
+    if (primaryGenre === "Romance") {
+      candidates = candidates.filter((c) => !isActionAnomalyForRomance(c.name));
+    }
+    if (params.filter_type) {
+      const ft = params.filter_type.toLowerCase();
+      candidates = candidates.filter((c) => (c.type || "").toLowerCase() === ft);
+    }
+    if (params.min_score != null && params.min_score > 0) {
+      candidates = candidates.filter((c) => (c.score ?? 0) >= params.min_score!);
+    }
+
+    // 7. Format final recommendations with smooth scoring and contextual explanations
+    const results: RecommendationCard[] = candidates.slice(0, count).map((anime, idx) => {
+      let customExplanation = anime.explanation;
+      if (!customExplanation || customExplanation.includes("shared genre")) {
+        if (primaryGenre === "Romance") {
+          customExplanation = `High affinity with ${seed} based on heartfelt Romance & Drama with rich emotional character development.`;
+        } else if (primaryGenre === "Psychological") {
+          customExplanation = `Shares intense psychological suspense, mind-games, and moral complexity with ${seed}.`;
+        } else if (primaryGenre === "Sci-Fi") {
+          customExplanation = `Futuristic concept, world-building, and stylistic narrative depth echoing ${seed}.`;
+        } else if (primaryGenre === "Fantasy") {
+          customExplanation = `Expansive fantasy world-building, magical depth, and epic adventure matching ${seed}.`;
+        } else if (primaryGenre === "Comedy") {
+          customExplanation = `Matches the hilarious comedic timing, quirky character dynamics, and charm of ${seed}.`;
+        } else {
+          customExplanation = `High affinity with ${seed} based on shared ${anime.genres?.split(",")[0] || "Action"} & stylistic intensity.`;
+        }
+      }
+
+      return {
+        ...anime,
+        match_pct: `${Math.max(82, 98 - idx * 2)}%`,
+        explanation: customExplanation,
+        hybrid_score: parseFloat((0.98 - idx * 0.02).toFixed(2)),
+      };
+    });
+
+    return {
+      seed: seed,
+      results: results,
+      count: results.length,
+    };
+  },
+
+  byGenres: async (
+    genres: string[],
+    n = 12,
+    min_score = 7.0
+  ): Promise<{ genres: string[]; results: RecommendationCard[]; count: number }> => {
+    // 0. Prefer FastAPI backend
+    try {
+      const backend = await apiFetch<{ genres: string[]; results: RecommendationCard[]; count: number }>(
+        "/api/recommend/by-genres",
+        {
+          method: "POST",
+          timeoutMs: 8000,
+          body: JSON.stringify({ genres, n, min_score }),
+        }
+      );
+      if (backend?.results?.length) return backend;
+    } catch {}
+
+    const firstGenre = genres[0] || "Romance";
+    const isRomance = genres.some((g) => g.toLowerCase().includes("romance"));
+    const isPsychological = genres.some((g) => g.toLowerCase().includes("psychological"));
+    const isSciFi = genres.some((g) => g.toLowerCase().includes("sci-fi"));
+    const isFantasy = genres.some((g) => g.toLowerCase().includes("fantasy"));
+    const isComedy = genres.some((g) => g.toLowerCase().includes("comedy"));
+
+    let baseCluster = ACTION_CLUSTER;
+    if (isRomance) baseCluster = ROMANCE_CLUSTER;
+    else if (isPsychological) baseCluster = PSYCHOLOGICAL_CLUSTER;
+    else if (isSciFi) baseCluster = SCIFI_CLUSTER;
+    else if (isFantasy) baseCluster = FANTASY_CLUSTER;
+    else if (isComedy) baseCluster = COMEDY_CLUSTER;
+
+    let dynamicList: AnimeCard[] = [];
+    try {
+      const kitsuRes = await queryKitsu(`/anime?filter[categories]=${encodeURIComponent(firstGenre.toLowerCase())}&sort=-averageRating&page[limit]=${n}`);
+      if (kitsuRes?.data?.length) {
+        dynamicList = kitsuRes.data.map((item: any) => mapKitsuToAnimeCard(item, genres));
+      }
+    } catch {
+      // ignore
+    }
+
+    let combined = [...baseCluster];
+    if (dynamicList.length > 0) {
+      const filteredDynamic = dynamicList.filter((d) => {
+        if (isRomance && isActionAnomalyForRomance(d.name)) return false;
+        return !combined.some((c) => c.anime_id === d.anime_id);
+      });
+      combined = [...combined, ...filteredDynamic as RecommendationCard[]];
+    }
+
+    if (isRomance) {
+      combined = combined.filter((c) => !isActionAnomalyForRomance(c.name));
+    }
+    if (min_score > 0) {
+      combined = combined.filter((c) => (c.score ?? 0) >= min_score);
+    }
+
+    const results: RecommendationCard[] = combined.slice(0, n).map((a, idx) => ({
+      ...a,
+      match_pct: `${Math.max(80, 96 - idx * 2)}%`,
+      explanation: `Top recommendation matching your selected genres in ${genres.join(" & ")}.`,
+      hybrid_score: parseFloat((0.95 - idx * 0.02).toFixed(2)),
+    }));
+
+    return {
+      genres,
+      results,
+      count: results.length,
+    };
+  },
+
+  forUser: async (
+    watchlist_titles: string[],
+    n = 12
+  ): Promise<{ results: RecommendationCard[]; count: number }> => {
+    try {
+      const backend = await apiFetch<{ results: RecommendationCard[]; count: number }>("/api/recommend/for-user", {
+        method: "POST",
+        timeoutMs: 8000,
+        body: JSON.stringify({ watchlist_titles, n }),
+      });
+      if (backend?.results?.length) return backend;
+    } catch {}
+
+    const seed = watchlist_titles[0] || "Violet Evergarden";
+    const sim = await recommendApi.similar({ title: seed, n });
+    return {
+      results: sim.results,
+      count: sim.results.length,
+    };
+  },
+};
+
+// ── Manga API Implementation ──────────────────────────────────────────────────
+export const mangaApi = {
+  getAll: async (params?: {
+    q?: string;
+    type?: string;
+    page?: number;
+    page_size?: number;
+  }): Promise<MangaCatalogResponse> => {
+    const page = Math.max(1, params?.page || 1);
+    const requestedSize = params?.page_size || 24;
+    const baseOffset = (page - 1) * requestedSize;
+
+    try {
+      const qs = new URLSearchParams();
+      if (params?.q?.trim()) qs.set("q", params.q.trim());
+      if (params?.type && params.type !== "All") qs.set("type", params.type);
+      qs.set("page", String(page));
+      qs.set("page_size", String(requestedSize));
+      const backend = await apiFetch<MangaCatalogResponse>(`/api/manga?${qs.toString()}`);
+      if (backend) return backend;
+    } catch {}
+
+    let filterSort = "";
+    if (params?.q?.trim()) {
+      filterSort += `&filter[text]=${encodeURIComponent(params.q.trim())}`;
+    }
+    if (params?.type && params.type !== "All") {
+      const subtypeMap: Record<string, string> = {
+        Manga: "manga",
+        Manhwa: "manhwa",
+        "Light Novels": "novel",
+      };
+      const subtype = subtypeMap[params.type] || params.type.toLowerCase();
+      filterSort += `&filter[subtype]=${subtype}`;
+    }
+    filterSort += `&sort=-averageRating`;
+
+    // Split requestedSize into chunks of max 20
+    const chunks: { limit: number; offset: number }[] = [];
+    let remaining = requestedSize;
+    let currOffset = baseOffset;
+    while (remaining > 0) {
+      const limit = Math.min(remaining, 20);
+      chunks.push({ limit, offset: currOffset });
+      currOffset += limit;
+      remaining -= limit;
+    }
+
+    const chunkResults = await Promise.all(
+      chunks.map((c) => queryKitsu(`/manga?page[limit]=${c.limit}&page[offset]=${c.offset}${filterSort}`))
+    );
+
+    let allItems: any[] = [];
+    let total = 63065;
+    for (const res of chunkResults) {
+      if (res?.data?.length) {
+        allItems = allItems.concat(res.data);
+      }
+      if (res?.meta?.count) {
+        total = res.meta.count;
+      }
+    }
+
+    if (allItems.length > 0) {
+      const results = allItems.map(mapKitsuToMangaDetail);
+      return {
+        total,
+        page,
+        page_size: requestedSize,
+        total_pages: Math.ceil(total / requestedSize),
+        results,
+      };
+    }
+
+    let filtered = CURATED_MANGA_SEEDS;
+    if (params?.q?.trim()) {
+      const qLower = params.q.toLowerCase();
+      filtered = filtered.filter((m) => m.title.toLowerCase().includes(qLower));
+    }
+    if (params?.type && params.type !== "All") {
+      filtered = filtered.filter((m) => m.type.toLowerCase() === params.type!.toLowerCase());
+    }
+
+    return {
+      total: filtered.length,
+      page: 1,
+      page_size: requestedSize,
+      total_pages: 1,
+      results: filtered,
+    };
+  },
+
+  getById: async (id: number): Promise<MangaDetail> => {
+    const backend = await apiFetch<MangaDetail>(`/api/manga/${id}`);
+    if (backend) return backend;
+
+    const kitsuRes = await queryKitsu(`/manga/${id}`);
+    if (kitsuRes?.data) {
+      return mapKitsuToMangaDetail(kitsuRes.data);
+    }
+    const found = CURATED_MANGA_SEEDS.find((m) => m.id === id);
+    if (!found) {
+      throw new ApiHttpError(404, `Manga ${id} not found`);
+    }
+    return { ...found };
+  },
+};
+
+// ── User, Auth & Watchlist (FastAPI first, localStorage fallback for Vercel-only mode) ──
+const STORAGE_KEYS = {
+  WATCHLIST: "aniwatch_watchlist",
+  PROFILE: "aniwatch_user_profile",
+  RATINGS: "aniwatch_ratings",
+  TOKEN: "aniwatch_token",
+};
+
+function getLocal<T>(key: string, defaultVal: T): T {
+  if (typeof window === "undefined") return defaultVal;
+  try {
+    const item = localStorage.getItem(key);
+    return item ? JSON.parse(item) : defaultVal;
+  } catch {
+    return defaultVal;
+  }
+}
+
+function setLocal<T>(key: string, val: T): void {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(key, JSON.stringify(val));
+  } catch {
+    // Ignore quota issues
+  }
+}
+
+export const userApi = {
+  register: async (email: string, password: string, username: string): Promise<Token> => {
+    const backend = await apiFetch<Token>("/api/users/register", {
+      method: "POST",
+      body: JSON.stringify({ email, password, username }),
+    });
+    if (backend) return backend;
+
+    // Frontend-only demo fallback when backend is unreachable
+    const token: Token = {
+      access_token: "local_" + Date.now(),
+      token_type: "bearer",
+      user_id: "user_" + Date.now(),
+      username: username || email.split("@")[0],
+    };
+    setLocal(STORAGE_KEYS.PROFILE, {
+      id: token.user_id,
+      email,
+      username: token.username,
+      avatar_color: "#e91e63",
+    });
+    return token;
+  },
+
+  login: async (email: string, password: string): Promise<Token> => {
+    const backend = await apiFetch<Token>("/api/users/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    });
+    if (backend) return backend;
+
+    // Frontend-only demo fallback when backend is unreachable
+    const token: Token = {
+      access_token: "local_" + Date.now(),
+      token_type: "bearer",
+      user_id: "user_" + Date.now(),
+      username: email.split("@")[0],
+    };
+    setLocal(STORAGE_KEYS.PROFILE, {
+      id: token.user_id,
+      email,
+      username: token.username,
+      avatar_color: "#6366f1",
+    });
+    return token;
+  },
+
+  getProfile: async (token: string): Promise<UserProfile> => {
+    if (!token.startsWith("local_")) {
+      const backend = await apiFetch<UserProfile>("/api/users/me", { token });
+      if (backend) return backend;
+    }
+    return getLocal<UserProfile>(STORAGE_KEYS.PROFILE, {
+      id: "guest",
+      username: "AnimeExplorer",
+      avatar_color: "#e91e63",
+    });
+  },
+
+  updateProfile: async (
+    updates: { username?: string; avatar_color?: string },
+    token: string
+  ): Promise<UserProfile> => {
+    if (!token.startsWith("local_")) {
+      const backend = await apiFetch<UserProfile>("/api/users/me", {
+        method: "PATCH",
+        token,
+        body: JSON.stringify(updates),
+      });
+      if (backend) return backend;
+    }
+    const current = getLocal<UserProfile>(STORAGE_KEYS.PROFILE, {
+      id: "guest",
+      username: "AnimeExplorer",
+      avatar_color: "#e91e63",
+    });
+    const next: UserProfile = {
+      ...current,
+      ...(updates.username ? { username: updates.username } : {}),
+      ...(updates.avatar_color ? { avatar_color: updates.avatar_color } : {}),
+    };
+    setLocal(STORAGE_KEYS.PROFILE, next);
+    return next;
+  },
+
+  getStats: async (token: string) => {
+    if (!token.startsWith("local_")) {
+      try {
+        const backend = await apiFetch<{
+          watching: number;
+          completed: number;
+          planned: number;
+          favourites: number;
+          ratings_given: number;
+        }>("/api/users/stats", { token });
+        if (backend) return backend;
+      } catch {}
+    }
+    const list = getLocal<WatchlistEntry[]>(STORAGE_KEYS.WATCHLIST, []);
+    const ratings = getLocal<{ anime_id: number; rating: number }[]>(STORAGE_KEYS.RATINGS, []);
+    return {
+      watching: list.filter((e) => e.status === "watching").length,
+      completed: list.filter((e) => e.status === "completed").length,
+      planned: list.filter((e) => e.status === "planned").length,
+      favourites: 0,
+      ratings_given: ratings.length,
+    };
+  },
+
+  getWatchlist: async (token: string): Promise<WatchlistEntry[]> => {
+    if (!token.startsWith("local_")) {
+      try {
+        const backend = await apiFetch<WatchlistEntry[]>("/api/users/watchlist", { token });
+        if (backend) return backend;
+      } catch {}
+    }
+    return getLocal<WatchlistEntry[]>(STORAGE_KEYS.WATCHLIST, []);
+  },
+
+  addToWatchlist: async (entry: WatchlistEntry, token: string): Promise<{ success: boolean }> => {
+    if (!token.startsWith("local_")) {
+      const backend = await apiFetch<{ success: boolean }>("/api/users/watchlist", {
+        method: "POST",
+        token,
+        body: JSON.stringify(entry),
+      });
+      if (backend) return backend;
+    }
+    const list = getLocal<WatchlistEntry[]>(STORAGE_KEYS.WATCHLIST, []);
+    const filtered = list.filter((e) => e.anime_id !== entry.anime_id);
+    filtered.unshift(entry);
+    setLocal(STORAGE_KEYS.WATCHLIST, filtered);
+    return { success: true };
+  },
+
+  removeFromWatchlist: async (anime_id: number, token: string): Promise<{ success: boolean }> => {
+    if (!token.startsWith("local_")) {
+      const backend = await apiFetch<{ success: boolean }>(`/api/users/watchlist/${anime_id}`, {
+        method: "DELETE",
+        token,
+      });
+      if (backend) return backend;
+    }
+    const list = getLocal<WatchlistEntry[]>(STORAGE_KEYS.WATCHLIST, []);
+    setLocal(
+      STORAGE_KEYS.WATCHLIST,
+      list.filter((e) => e.anime_id !== anime_id)
+    );
+    return { success: true };
+  },
+
+  getRatings: async (token: string): Promise<{ anime_id: number; rating: number }[]> => {
+    if (!token.startsWith("local_")) {
+      try {
+        const backend = await apiFetch<{ anime_id: number; rating: number }[]>("/api/users/ratings", { token });
+        if (backend) return backend;
+      } catch {}
+    }
+    return getLocal<{ anime_id: number; rating: number }[]>(STORAGE_KEYS.RATINGS, []);
+  },
+
+  rateAnime: async (anime_id: number, rating: number, token: string): Promise<{ success: boolean }> => {
+    if (!token.startsWith("local_")) {
+      const backend = await apiFetch<{ success: boolean }>("/api/users/ratings", {
+        method: "POST",
+        token,
+        body: JSON.stringify({ anime_id, rating }),
+      });
+      if (backend) return backend;
+    }
+    const ratings = getLocal<{ anime_id: number; rating: number }[]>(STORAGE_KEYS.RATINGS, []);
+    const filtered = ratings.filter((r) => r.anime_id !== anime_id);
+    filtered.push({ anime_id, rating });
+    setLocal(STORAGE_KEYS.RATINGS, filtered);
+    return { success: true };
+  },
+};
+
+// ── Analytics API ─────────────────────────────────────────────────────────────
+export const analyticsApi = {
+  logEvent: async (event_type: string, payload: Record<string, unknown>, token?: string | null) => {
+    try {
+      const backend = await apiFetch<{ logged: boolean }>("/api/analytics/event", {
+        method: "POST",
+        token: token && !token.startsWith("local_") ? token : null,
+        body: JSON.stringify({ event_type, payload }),
+      });
+      if (backend) return backend;
+    } catch {}
+    return { logged: false };
+  },
+};
+
+// ── Community API ─────────────────────────────────────────────────────────────
+export interface CommunityPost {
+  id: string;
+  user_id: string;
+  author_username: string;
+  author_color: string;
+  type: string;
+  title: string;
+  body: string;
+  anime_id?: number | null;
+  anime_name?: string | null;
+  rating?: number | null;
+  tags: string[];
+  like_count: number;
+  comment_count: number;
+  liked: boolean;
+  created_at: string;
+}
+
+export interface CommunityComment {
+  id: string;
+  post_id: string;
+  user_id: string;
+  author_username: string;
+  author_color?: string;
+  body: string;
+  created_at: string;
+}
+
+export const communityApi = {
+  getPosts: async (
+    page = 1,
+    page_size = 20,
+    tag?: string,
+    post_type?: string,
+    token?: string | null
+  ): Promise<{ total: number; page: number; results: CommunityPost[] } | null> => {
+    try {
+      const qs = new URLSearchParams({ page: String(page), page_size: String(page_size) });
+      if (tag) qs.set("tag", tag);
+      if (post_type) qs.set("post_type", post_type);
+      const backend = await apiFetch<{ total: number; page: number; results: CommunityPost[] }>(
+        `/api/community/posts?${qs.toString()}`,
+        { token: token && !token.startsWith("local_") ? token : null }
+      );
+      if (backend) return backend;
+    } catch {}
+    return null;
+  },
+
+  createPost: async (
+    payload: { title: string; body: string; tags?: string[] },
+    token: string
+  ): Promise<CommunityPost | null> => {
+    if (token.startsWith("local_")) return null;
+    const backend = await apiFetch<CommunityPost>("/api/community/posts", {
+      method: "POST",
+      token,
+      body: JSON.stringify(payload),
+    });
+    return backend;
+  },
+
+  deletePost: async (post_id: string, token: string): Promise<boolean> => {
+    if (token.startsWith("local_")) return false;
+    const backend = await apiFetch<{ deleted: boolean }>(`/api/community/posts/${encodeURIComponent(post_id)}`, {
+      method: "DELETE",
+      token,
+    });
+    return Boolean(backend?.deleted);
+  },
+
+  getComments: async (post_id: string): Promise<CommunityComment[]> => {
+    try {
+      const backend = await apiFetch<CommunityComment[]>(`/api/community/comments/${encodeURIComponent(post_id)}`);
+      if (backend) return backend;
+    } catch {}
+    return [];
+  },
+
+  createComment: async (post_id: string, body: string, token: string): Promise<CommunityComment | null> => {
+    if (token.startsWith("local_")) return null;
+    return apiFetch<CommunityComment>("/api/community/comments", {
+      method: "POST",
+      token,
+      body: JSON.stringify({ post_id, body }),
+    });
+  },
+
+  getAnimeReviews: async (anime_id: number) => {
+    try {
+      const backend = await apiFetch<{ total: number; results: CommunityPost[] }>(
+        `/api/community/reviews/${anime_id}`
+      );
+      if (backend) return backend;
+    } catch {}
+    return { total: 0, results: [] };
+  },
+
+  toggleLike: async (post_id: string, token: string): Promise<{ liked: boolean; like_count: number } | null> => {
+    if (token.startsWith("local_")) return null;
+    return apiFetch<{ liked: boolean; like_count: number }>(
+      `/api/community/posts/${encodeURIComponent(post_id)}/like`,
+      {
+        method: "POST",
+        token,
+      }
+    );
+  },
+};
+
+// ── Chat & AI Assistant API ──────────────────────────────────────────────────
+export const chatApi = {
+  assistant: async (message: string): Promise<{ reply: string; recommendations: RecommendationCard[]; count: number }> => {
+    try {
+      const backend = await apiFetch<{ reply: string; recommendations: RecommendationCard[]; count: number }>(
+        "/api/chat/assistant",
+        {
+          method: "POST",
+          timeoutMs: 10000,
+          body: JSON.stringify({ message }),
+        }
+      );
+      if (backend) return backend;
+    } catch {}
+
+    const msg = message.toLowerCase();
+    let matchingAnime = CURATED_ANIME_SEEDS.slice(0, 4);
+
+    if (msg.includes("action") || msg.includes("fight")) {
+      matchingAnime = CURATED_ANIME_SEEDS.filter((a) => a.genres?.includes("Action")).slice(0, 4);
+    } else if (msg.includes("dark") || msg.includes("psychological")) {
+      matchingAnime = CURATED_ANIME_SEEDS.filter((a) => a.genres?.includes("Psychological") || a.genres?.includes("Dark Fantasy")).slice(0, 4);
+    } else if (msg.includes("sci-fi") || msg.includes("future")) {
+      matchingAnime = CURATED_ANIME_SEEDS.filter((a) => a.genres?.includes("Sci-Fi")).slice(0, 4);
+    } else if (msg.includes("romance") || msg.includes("love")) {
+      matchingAnime = ROMANCE_CLUSTER.slice(0, 4);
+    }
+
+    const recommendations: RecommendationCard[] = matchingAnime.map((a, i) => ({
+      ...a,
+      match_pct: `${96 - i * 3}%`,
+      explanation: `Matched based on your interest in ${a.genres?.split(",")[0] || "anime"}.`,
+      hybrid_score: 0.95 - i * 0.03,
+    }));
+
+    return {
+      reply: `Based on your request "${message}", here are recommendations from AnimeLexicon (offline fallback mode):`,
+      recommendations,
+      count: recommendations.length,
+    };
+  },
+
+  getGlobalMessages: async () => {
+    try {
+      const backend = await apiFetch<{ id: string; user: string; user_color: string; text: string; created_at: string }[]>(
+        "/api/chat/global"
+      );
+      if (backend) return backend;
+    } catch {}
+    return [];
+  },
+
+  postGlobalMessage: async (msg: { text: string }, token?: string | null) => {
+    if (token && !token.startsWith("local_")) {
+      const backend = await apiFetch<{ id: string; user: string; user_color: string; text: string; created_at: string }>(
+        "/api/chat/global",
+        {
+          method: "POST",
+          token,
+          body: JSON.stringify({ text: msg.text }),
+        }
+      );
+      if (backend) return backend;
+    }
+    return null;
+  },
+};
+
+// ── Hubs API ──────────────────────────────────────────────────────────────────
+export interface HubThread {
+  id: string;
+  title_id: string;
+  author: string;
+  title: string;
+  text: string;
+  episode_num?: number | null;
+  chapter_num?: number | null;
+  is_spoiler: boolean;
+  likes: number;
+  comment_count: number;
+  created_at: string;
+}
+
+export interface HubComment {
+  id: string;
+  thread_id: string;
+  parent_id?: string | null;
+  author: string;
+  author_color: string;
+  text: string;
+  likes: number;
+  is_spoiler: boolean;
+  spoiler_episode?: number | null;
+  spoiler_chapter?: number | null;
+  created_at: string;
+}
+
+export const hubsApi = {
+  getThreads: async (titleId: string): Promise<HubThread[]> => {
+    try {
+      const backend = await apiFetch<HubThread[]>(`/api/hubs/${encodeURIComponent(titleId)}/threads`);
+      if (backend) return backend;
+    } catch {}
+    return [];
+  },
+
+  createThread: async (
+    payload: {
+      title_id: string;
+      author: string;
+      title: string;
+      text: string;
+      episode_num?: number | null;
+      chapter_num?: number | null;
+      is_spoiler?: boolean;
+    },
+    token: string
+  ): Promise<HubThread> => {
+    const backend = await apiFetch<HubThread>("/api/hubs/threads", {
+      method: "POST",
+      token,
+      body: JSON.stringify(payload),
+    });
+    if (backend) return backend;
+    throw new Error("Backend unavailable.");
+  },
+
+  getComments: async (threadId: string, watchedEp?: number, readCh?: number): Promise<HubComment[]> => {
+    try {
+      const qs = new URLSearchParams();
+      if (watchedEp != null) qs.set("user_watched_ep", String(watchedEp));
+      if (readCh != null) qs.set("user_read_ch", String(readCh));
+      const suffix = qs.toString() ? `?${qs.toString()}` : "";
+      const backend = await apiFetch<HubComment[]>(`/api/hubs/threads/${encodeURIComponent(threadId)}/comments${suffix}`);
+      if (backend) return backend;
+    } catch {}
+    return [];
+  },
+
+  postComment: async (
+    threadId: string,
+    payload: {
+      thread_id: string;
+      parent_id?: string | null;
+      author: string;
+      author_color?: string;
+      text: string;
+      is_spoiler?: boolean;
+      spoiler_episode?: number | null;
+      spoiler_chapter?: number | null;
+    },
+    token: string
+  ): Promise<HubComment> => {
+    const backend = await apiFetch<HubComment>(`/api/hubs/threads/${encodeURIComponent(threadId)}/comments`, {
+      method: "POST",
+      token,
+      body: JSON.stringify(payload),
+    });
+    if (backend) return backend;
+    throw new Error("Backend unavailable.");
+  },
+};
+
+// ── Notifications API ─────────────────────────────────────────────────────────
+export interface NotificationItem {
+  id: string;
+  type: string;
+  user: string;
+  text: string;
+  time: string;
+  is_read: boolean;
+}
+
+export const notificationsApi = {
+  getAll: async (token?: string | null): Promise<NotificationItem[] | null> => {
+    if (!token || token.startsWith("local_")) return null;
+    try {
+      const backend = await apiFetch<NotificationItem[]>("/api/notifications", { token });
+      if (backend) return backend;
+    } catch {}
+    return null;
+  },
+
+  markRead: async (id: string, token: string): Promise<boolean> => {
+    if (token.startsWith("local_")) return false;
+    const res = await apiFetch<{ success: boolean }>(`/api/notifications/${encodeURIComponent(id)}/read`, {
+      method: "POST",
+      token,
+    });
+    return Boolean(res?.success);
+  },
+
+  markAllRead: async (token: string): Promise<boolean> => {
+    if (token.startsWith("local_")) return false;
+    const res = await apiFetch<{ success: boolean }>("/api/notifications/read-all", {
+      method: "POST",
+      token,
+    });
+    return Boolean(res?.success);
+  },
+};

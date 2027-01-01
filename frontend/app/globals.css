@@ -1,0 +1,249 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Outfit:wght@400;500;600;700;800;900&display=swap');
+@import "tailwindcss";
+@config "../tailwind.config.ts";
+
+/* ── Default (Obsidian Dark) Theme ─────────────────────────────────────────── */
+:root, [data-theme="obsidian"] {
+  --bg-dark: #0a0a0f;
+  --bg-card: #141420;
+  --bg-card-hover: #1a1a2e;
+  --border: #2a2a3e;
+  --primary: #e91e63;
+  --primary-glow: rgba(233, 30, 99, 0.3);
+  --secondary: #7c3aed;
+  --secondary-glow: rgba(124, 58, 237, 0.3);
+  --accent: #06b6d4;
+  --text-primary: #f0f0f5;
+  --text-secondary: #a0a0b8;
+  --text-muted: #6b6b80;
+  --navbar-bg: rgba(10, 10, 15, 0.85);
+}
+
+/* ── Midnight OLED Theme ────────────────────────────────────────────────────── */
+[data-theme="oled"] {
+  --bg-dark: #000000;
+  --bg-card: #0d0d12;
+  --bg-card-hover: #161620;
+  --border: #1f1f2e;
+  --primary: #00f2fe;
+  --primary-glow: rgba(0, 242, 254, 0.3);
+  --secondary: #4facfe;
+  --secondary-glow: rgba(79, 172, 254, 0.3);
+  --accent: #e91e63;
+  --text-primary: #ffffff;
+  --text-secondary: #94a3b8;
+  --text-muted: #475569;
+  --navbar-bg: rgba(0, 0, 0, 0.9);
+}
+
+/* ── Cyberpunk Neon Theme ───────────────────────────────────────────────────── */
+[data-theme="cyberpunk"] {
+  --bg-dark: #0b0914;
+  --bg-card: #161224;
+  --bg-card-hover: #221a36;
+  --border: #3b2d5c;
+  --primary: #ff007f;
+  --primary-glow: rgba(255, 0, 127, 0.35);
+  --secondary: #ffe600;
+  --secondary-glow: rgba(255, 230, 0, 0.35);
+  --accent: #00ffcc;
+  --text-primary: #fdfdfd;
+  --text-secondary: #b8a6d9;
+  --text-muted: #79669c;
+  --navbar-bg: rgba(11, 9, 20, 0.9);
+}
+
+/* ── Minimal Slate Theme ────────────────────────────────────────────────────── */
+[data-theme="slate"] {
+  --bg-dark: #0f172a;
+  --bg-card: #1e293b;
+  --bg-card-hover: #334155;
+  --border: #334155;
+  --primary: #38bdf8;
+  --primary-glow: rgba(56, 189, 248, 0.3);
+  --secondary: #818cf8;
+  --secondary-glow: rgba(129, 140, 248, 0.3);
+  --accent: #34d399;
+  --text-primary: #f8fafc;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+  --navbar-bg: rgba(15, 23, 42, 0.9);
+}
+
+/* ── Light Mode Theme ───────────────────────────────────────────────────────── */
+[data-theme="light"] {
+  --bg-dark: #f8fafc;
+  --bg-card: #ffffff;
+  --bg-card-hover: #f1f5f9;
+  --border: #e2e8f0;
+  --primary: #e91e63;
+  --primary-glow: rgba(233, 30, 99, 0.2);
+  --secondary: #6366f1;
+  --secondary-glow: rgba(99, 102, 241, 0.2);
+  --accent: #0284c7;
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #94a3b8;
+  --navbar-bg: rgba(255, 255, 255, 0.9);
+}
+
+/* ── Midnight Neon Theme ────────────────────────────────────────────────────── */
+[data-theme="midnight-neon"] {
+  --bg-dark: #050508;
+  --bg-card: #0c0d16;
+  --bg-card-hover: #151726;
+  --border: #22253b;
+  --primary: #00ff88;
+  --primary-glow: rgba(0, 255, 136, 0.3);
+  --secondary: #00b8ff;
+  --secondary-glow: rgba(0, 184, 255, 0.3);
+  --accent: #ff0055;
+  --text-primary: #f0fdf4;
+  --text-secondary: #86efac;
+  --text-muted: #4ade80;
+  --navbar-bg: rgba(5, 5, 8, 0.9);
+}
+
+/* ── Base Reset ─────────────────────────────────────────────────────────────── */
+*, *::before, *::after { box-sizing: border-box; }
+
+html { scroll-behavior: smooth; }
+
+body {
+  background-color: var(--bg-dark);
+  color: var(--text-primary);
+  font-family: 'Inter', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: hidden;
+  transition: background-color 0.3s ease, color 0.3s ease;
+}
+
+/* ── Scrollbar ──────────────────────────────────────────────────────────────── */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: var(--bg-dark); }
+::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: var(--text-muted); }
+
+/* ── Selection ──────────────────────────────────────────────────────────────── */
+::selection { background: var(--primary-glow); color: white; }
+
+/* ── Glass morphism utility ─────────────────────────────────────────────────── */
+.glass {
+  background: var(--bg-card);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--border);
+}
+
+.glass-strong {
+  background: var(--navbar-bg);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border: 1px solid var(--border);
+}
+
+/* ── Gradient text ──────────────────────────────────────────────────────────── */
+.gradient-text {
+  background: linear-gradient(135deg, var(--primary), var(--secondary));
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+.gradient-text-accent {
+  background: linear-gradient(135deg, var(--accent), var(--primary));
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+/* ── Card hover glow effect ─────────────────────────────────────────────────── */
+.card-hover-glow {
+  transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.25s ease, border-color 0.25s ease;
+}
+.card-hover-glow:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.5), 0 0 24px var(--primary-glow);
+  border-color: var(--primary);
+}
+
+/* ── Shimmer loading skeleton ───────────────────────────────────────────────── */
+.shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--bg-card) 25%,
+    var(--bg-card-hover) 50%,
+    var(--bg-card) 75%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.8s infinite;
+}
+
+@keyframes shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+/* ── Hero bg ────────────────────────────────────────────────────────────────── */
+.hero-bg {
+  background: 
+    radial-gradient(ellipse at 20% 50%, var(--secondary-glow) 0%, transparent 60%),
+    radial-gradient(ellipse at 80% 20%, var(--primary-glow) 0%, transparent 50%),
+    radial-gradient(ellipse at 50% 100%, rgba(6, 182, 212, 0.08) 0%, transparent 50%),
+    linear-gradient(180deg, var(--bg-dark) 0%, var(--bg-card) 100%);
+}
+
+/* ── Horizontal scroll row ──────────────────────────────────────────────────── */
+.scroll-row {
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  padding-bottom: 8px;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+}
+.scroll-row::-webkit-scrollbar { display: none; }
+.scroll-row > * { scroll-snap-align: start; flex-shrink: 0; }
+
+/* ── Keycap Badge (Linear Style) ───────────────────────────────────────────── */
+.kbd-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 6px;
+  font-family: monospace;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.1);
+}
+
+/* ── Anime card overlay ─────────────────────────────────────────────────────── */
+.card-overlay {
+  background: linear-gradient(
+    to top,
+    rgba(10, 10, 15, 0.95) 0%,
+    rgba(10, 10, 15, 0.5) 50%,
+    transparent 100%
+  );
+}
+
+/* ── Neon border effect ─────────────────────────────────────────────────────── */
+.neon-border {
+  border: 1px solid var(--primary);
+  box-shadow: 0 0 12px var(--primary-glow);
+}
+
+/* ── Responsive grid ────────────────────────────────────────────────────────── */
+.anime-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 16px;
+}
+
+@media (min-width: 640px) { .anime-grid { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); } }
+@media (min-width: 1024px) { .anime-grid { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); } }
