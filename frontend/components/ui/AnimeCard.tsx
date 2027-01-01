@@ -2,6 +2,7 @@
 import { useState, useCallback } from "react";
 import Image from "next/image";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import { Star, BookmarkPlus, BookmarkCheck, Heart, HeartHandshake, Sparkles } from "lucide-react";
 import { AnimeCard as AnimeCardType, RecommendationCard } from "@/lib/api";
@@ -31,7 +32,8 @@ export function AnimeCardComponent({
   showExplanation = true,
   variant = "default",
 }: AnimeCardProps) {
-  const { token } = useAuth();
+  const { token, user } = useAuth();
+  const router = useRouter();
   const [inWatchlist, setInWatchlist] = useState(false);
   const [inFav, setInFav] = useState(false);
   const [imgError, setImgError] = useState(false);
@@ -43,31 +45,46 @@ export function AnimeCardComponent({
     async (e: React.MouseEvent) => {
       e.preventDefault();
       e.stopPropagation();
-      if (!token) {
-        toast.error("Sign in to add to your list!");
+      if (!token || !user) {
+        toast.error("Sign in to save anime to your watchlist!");
+        router.push(`/login?next=/anime/${anime.anime_id}`);
         return;
       }
       const newState = !inWatchlist;
       setInWatchlist(newState);
+      const { userApi } = await import("@/lib/api");
       if (newState) {
         trackWatchlistAdd(anime.anime_id, anime.name, "card");
-        toast.success(`Added "${truncate(anime.name, 25)}" to your list`);
-        const { userApi } = await import("@/lib/api");
-        userApi.addToWatchlist({
-          anime_id: anime.anime_id,
-          anime_name: anime.name,
-          status: "planned",
-          score: anime.score ?? undefined,
-          genres: anime.genres ?? undefined,
-          image_url: anime.image_url ?? undefined,
-        }, token).catch(() => setInWatchlist(false));
+        try {
+          await userApi.addToWatchlist(
+            {
+              anime_id: anime.anime_id,
+              anime_name: anime.name,
+              status: "planned",
+              score: anime.score ?? null,
+              genres: anime.genres ?? null,
+              image_url: anime.image_url ?? null,
+              anime_type: anime.type ?? null,
+              members_count: anime.members ?? null,
+            },
+            token
+          );
+          toast.success(`Saved "${truncate(anime.name, 25)}" to your Watchlist`);
+        } catch (err: any) {
+          setInWatchlist(false);
+          toast.error(err?.message || "Failed to save to watchlist");
+        }
       } else {
-        toast("Removed from list");
-        const { userApi } = await import("@/lib/api");
-        userApi.removeFromWatchlist(anime.anime_id, token).catch(() => setInWatchlist(true));
+        try {
+          await userApi.removeFromWatchlist(anime.anime_id, token);
+          toast("Removed from list");
+        } catch {
+          setInWatchlist(true);
+          toast.error("Failed to remove from list");
+        }
       }
     },
-    [token, inWatchlist, anime]
+    [token, user, router, inWatchlist, anime]
   );
 
   const handleRecClick = useCallback(() => {

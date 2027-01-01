@@ -1,6 +1,7 @@
 "use client";
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import {
   Compass,
@@ -10,10 +11,12 @@ import {
   Filter,
   Tv,
   BookmarkPlus,
+  BookmarkCheck,
   Loader2,
   Sparkles,
 } from "lucide-react";
-import { animeApi } from "@/lib/api";
+import { animeApi, userApi } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 import toast from "react-hot-toast";
 
@@ -26,6 +29,7 @@ type AnimeItem = {
   episodes?: string | number | null;
   status?: string | null;
   image_url?: string | null;
+  members?: number | null;
 };
 
 const GENRES_LIST = [
@@ -41,8 +45,66 @@ const GENRES_LIST = [
 ];
 
 export default function ExplorePage() {
+  const { user, token } = useAuth();
+  const router = useRouter();
+  const [savedIds, setSavedIds] = useState<Set<number>>(new Set());
   const [activeTab, setActiveTab] = useState<"trending" | "popular" | "top_rated" | "seasonal">("trending");
   const [selectedGenre, setSelectedGenre] = useState("All");
+
+  useEffect(() => {
+    if (!token || !user) {
+      setSavedIds(new Set());
+      return;
+    }
+    let active = true;
+    userApi
+      .getWatchlist(token)
+      .then((list) => {
+        if (active) setSavedIds(new Set(list.map((w) => w.anime_id)));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [token, user]);
+
+  const handleToggleWatchlist = async (anime: AnimeItem) => {
+    if (!token || !user) {
+      toast.error("Sign in to save anime to your watchlist!");
+      router.push("/login?next=/explore");
+      return;
+    }
+    const isSaved = savedIds.has(anime.anime_id);
+    try {
+      if (isSaved) {
+        await userApi.removeFromWatchlist(anime.anime_id, token);
+        setSavedIds((prev) => {
+          const next = new Set(prev);
+          next.delete(anime.anime_id);
+          return next;
+        });
+        toast(`Removed "${anime.name}" from Watchlist`);
+      } else {
+        await userApi.addToWatchlist(
+          {
+            anime_id: anime.anime_id,
+            anime_name: anime.name,
+            status: "planned",
+            score: anime.score ?? null,
+            genres: anime.genres ?? null,
+            image_url: anime.image_url ?? null,
+            anime_type: anime.type ?? null,
+            members_count: anime.members ?? null,
+          },
+          token
+        );
+        setSavedIds((prev) => new Set(prev).add(anime.anime_id));
+        toast.success(`Saved "${anime.name}" to your Watchlist!`);
+      }
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to update watchlist");
+    }
+  };
   const [animeList, setAnimeList] = useState<AnimeItem[]>([]);
   const [page, setPage] = useState(1);
   const [totalCount, setTotalCount] = useState(22379);
@@ -233,11 +295,16 @@ export default function ExplorePage() {
                       Details
                     </Link>
                     <button
-                      onClick={() => toast.success(`Added ${anime.name} to Watchlist!`)}
-                      className="p-1.5 rounded-xl glass border border-[var(--border)] text-[var(--text-secondary)] hover:text-white hover:bg-[var(--bg-card-hover)] transition-all"
-                      title="Add to Watchlist"
+                      onClick={() => handleToggleWatchlist(anime)}
+                      className={cn(
+                        "p-1.5 rounded-xl border transition-all",
+                        savedIds.has(anime.anime_id)
+                          ? "bg-[var(--primary)] border-[var(--primary)] text-white"
+                          : "glass border-[var(--border)] text-[var(--text-secondary)] hover:text-white hover:bg-[var(--bg-card-hover)]"
+                      )}
+                      title={savedIds.has(anime.anime_id) ? "Remove from Watchlist" : "Add to Watchlist"}
                     >
-                      <BookmarkPlus className="w-4 h-4" />
+                      {savedIds.has(anime.anime_id) ? <BookmarkCheck className="w-4 h-4" /> : <BookmarkPlus className="w-4 h-4" />}
                     </button>
                   </div>
                 </div>
