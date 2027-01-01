@@ -2,6 +2,7 @@
 import { useState, useEffect } from "react";
 import Image from "next/image";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import {
   Star, Clock, Tv, Users, BookmarkPlus, BookmarkCheck, Heart,
@@ -21,7 +22,8 @@ interface Props {
 }
 
 export function AnimeDetailClient({ anime }: Props) {
-  const { token } = useAuth();
+  const { token, user } = useAuth();
+  const router = useRouter();
   const [inWatchlist, setInWatchlist] = useState(false);
   const [userRating, setUserRating] = useState<number | null>(null);
   const [hoverRating, setHoverRating] = useState<number | null>(null);
@@ -72,37 +74,64 @@ export function AnimeDetailClient({ anime }: Props) {
   }, [anime.name, anime.anime_id]);
 
   const handleWatchlistToggle = async () => {
-    if (!token) { toast.error("Sign in to add to your list!"); return; }
+    if (!token || !user) {
+      toast.error("Sign in to save anime to your synced watchlist!");
+      router.push(`/login?next=/anime/${anime.anime_id}`);
+      return;
+    }
     const newState = !inWatchlist;
     setInWatchlist(newState);
     const { userApi } = await import("@/lib/api");
     if (newState) {
       trackWatchlistAdd(anime.anime_id, anime.name, "detail");
-      toast.success("Added to your list!");
-      userApi.addToWatchlist({ anime_id: anime.anime_id, anime_name: anime.name, status: "planned",
-        score: anime.score ?? undefined, genres: anime.genres ?? undefined, image_url: anime.image_url ?? undefined }, token)
+      const yearMatch = anime.aired ? anime.aired.match(/\b(19|20)\d{2}\b/) : null;
+      const airedYear = yearMatch ? Number(yearMatch[0]) : null;
+      userApi
+        .addToWatchlist(
+          {
+            anime_id: anime.anime_id,
+            anime_name: anime.name,
+            status: "planned",
+            score: anime.score ?? null,
+            genres: anime.genres ?? null,
+            image_url: anime.image_url ?? null,
+            anime_type: anime.type ?? null,
+            aired_year: airedYear,
+            members_count: anime.members ?? null,
+          },
+          token
+        )
+        .then(() => toast.success("Added to your synced watchlist!"))
         .catch(() => {
           setInWatchlist(false);
           toast.error("Failed to save to watchlist");
         });
     } else {
-      toast("Removed from list");
-      userApi.removeFromWatchlist(anime.anime_id, token).catch(() => {
-        setInWatchlist(true);
-        toast.error("Failed to remove from watchlist");
-      });
+      userApi
+        .removeFromWatchlist(anime.anime_id, token)
+        .then(() => toast("Removed from list"))
+        .catch(() => {
+          setInWatchlist(true);
+          toast.error("Failed to remove from watchlist");
+        });
     }
   };
 
   const handleRate = async (rating: number) => {
-    if (!token) { toast.error("Sign in to rate!"); return; }
+    if (!token || !user) {
+      toast.error("Sign in to rate anime!");
+      router.push(`/login?next=/anime/${anime.anime_id}`);
+      return;
+    }
     setUserRating(rating);
-    toast.success(`Rated ${rating}/10!`);
     const { userApi, analyticsApi } = await import("@/lib/api");
-    await Promise.all([
-      userApi.rateAnime(anime.anime_id, rating, token),
-      analyticsApi.logEvent("rating", { anime_id: anime.anime_id, anime_name: anime.name, rating }, token),
-    ]);
+    try {
+      await userApi.rateAnime(anime.anime_id, rating, token, anime.name);
+      toast.success(`Rated ${rating}/10!`);
+      analyticsApi.logEvent("rating", { anime_id: anime.anime_id, anime_name: anime.name, rating }, token);
+    } catch {
+      toast.error("Failed to save rating");
+    }
   };
 
   const genres = anime.genre_list?.length ? anime.genre_list : (anime.genres?.split(",").map(g => g.trim()).filter(Boolean) ?? []);

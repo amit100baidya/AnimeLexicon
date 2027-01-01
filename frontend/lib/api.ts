@@ -148,6 +148,8 @@ export interface Token {
   username: string;
 }
 
+import { getSupabase, isSupabaseConfigured } from "./supabase";
+
 export interface WatchlistEntry {
   anime_id: number;
   anime_name: string;
@@ -155,6 +157,27 @@ export interface WatchlistEntry {
   score?: number | null;
   genres?: string | null;
   image_url?: string | null;
+  anime_type?: string | null;
+  aired_year?: number | null;
+  members_count?: number | null;
+}
+
+export interface AchievementItem {
+  key: string;
+  title: string;
+  description: string;
+  icon: string;
+  tier: "common" | "rare" | "epic" | "legendary" | "mythic";
+  category: string;
+  target_value: number;
+  points: number;
+  is_hidden: boolean;
+  unlocked: boolean;
+  unlocked_at: string | null;
+  current_progress: number;
+  unlock_count: number;
+  total_users: number;
+  rarity_pct: number;
 }
 
 export interface MangaDetail {
@@ -2171,21 +2194,7 @@ export const userApi = {
       body: JSON.stringify({ email, password, username }),
     });
     if (backend) return backend;
-
-    // Frontend-only demo fallback when backend is unreachable
-    const token: Token = {
-      access_token: "local_" + Date.now(),
-      token_type: "bearer",
-      user_id: "user_" + Date.now(),
-      username: username || email.split("@")[0],
-    };
-    setLocal(STORAGE_KEYS.PROFILE, {
-      id: token.user_id,
-      email,
-      username: token.username,
-      avatar_color: "#e91e63",
-    });
-    return token;
+    throw new Error("Registration service unavailable. Please configure Supabase or FastAPI.");
   },
 
   login: async (email: string, password: string): Promise<Token> => {
@@ -2194,151 +2203,366 @@ export const userApi = {
       body: JSON.stringify({ email, password }),
     });
     if (backend) return backend;
-
-    // Frontend-only demo fallback when backend is unreachable
-    const token: Token = {
-      access_token: "local_" + Date.now(),
-      token_type: "bearer",
-      user_id: "user_" + Date.now(),
-      username: email.split("@")[0],
-    };
-    setLocal(STORAGE_KEYS.PROFILE, {
-      id: token.user_id,
-      email,
-      username: token.username,
-      avatar_color: "#6366f1",
-    });
-    return token;
+    throw new Error("Sign-in service unavailable. Please configure Supabase or FastAPI.");
   },
 
   getProfile: async (token: string): Promise<UserProfile> => {
-    if (!token.startsWith("local_")) {
-      const backend = await apiFetch<UserProfile>("/api/users/me", { token });
-      if (backend) return backend;
+    const sb = getSupabase();
+    if (isSupabaseConfigured && sb) {
+      const { data: userRes } = await sb.auth.getUser();
+      if (!userRes.user) throw new ApiHttpError(401, "Not authenticated");
+      const { data, error } = await sb
+        .from("profiles")
+        .select("id, username, avatar_color")
+        .eq("id", userRes.user.id)
+        .single();
+      if (error || !data) throw new Error(error?.message || "Profile not found");
+      return { id: data.id, email: userRes.user.email, username: data.username, avatar_color: data.avatar_color || "#e91e63" };
     }
-    return getLocal<UserProfile>(STORAGE_KEYS.PROFILE, {
-      id: "guest",
-      username: "AnimeExplorer",
-      avatar_color: "#e91e63",
-    });
+    const backend = await apiFetch<UserProfile>("/api/users/me", { token });
+    if (backend) return backend;
+    throw new ApiHttpError(401, "Not authenticated");
   },
 
   updateProfile: async (
     updates: { username?: string; avatar_color?: string },
     token: string
   ): Promise<UserProfile> => {
-    if (!token.startsWith("local_")) {
-      const backend = await apiFetch<UserProfile>("/api/users/me", {
-        method: "PATCH",
-        token,
-        body: JSON.stringify(updates),
-      });
-      if (backend) return backend;
+    const sb = getSupabase();
+    if (isSupabaseConfigured && sb) {
+      const { data: userRes } = await sb.auth.getUser();
+      if (!userRes.user) throw new ApiHttpError(401, "Not authenticated");
+      const payload: Record<string, string> = { updated_at: new Date().toISOString() };
+      if (updates.username) payload.username = updates.username.trim();
+      if (updates.avatar_color) payload.avatar_color = updates.avatar_color;
+      const { data, error } = await sb
+        .from("profiles")
+        .update(payload)
+        .eq("id", userRes.user.id)
+        .select("id, username, avatar_color")
+        .single();
+      if (error || !data) throw new Error(error?.message || "Failed to update profile");
+      return { id: data.id, email: userRes.user.email, username: data.username, avatar_color: data.avatar_color || "#e91e63" };
     }
-    const current = getLocal<UserProfile>(STORAGE_KEYS.PROFILE, {
-      id: "guest",
-      username: "AnimeExplorer",
-      avatar_color: "#e91e63",
+    const backend = await apiFetch<UserProfile>("/api/users/me", {
+      method: "PATCH",
+      token,
+      body: JSON.stringify(updates),
     });
-    const next: UserProfile = {
-      ...current,
-      ...(updates.username ? { username: updates.username } : {}),
-      ...(updates.avatar_color ? { avatar_color: updates.avatar_color } : {}),
-    };
-    setLocal(STORAGE_KEYS.PROFILE, next);
-    return next;
+    if (backend) return backend;
+    throw new Error("Failed to update profile");
   },
 
   getStats: async (token: string) => {
-    if (!token.startsWith("local_")) {
-      try {
-        const backend = await apiFetch<{
-          watching: number;
-          completed: number;
-          planned: number;
-          favourites: number;
-          ratings_given: number;
-        }>("/api/users/stats", { token });
-        if (backend) return backend;
-      } catch {}
+    const sb = getSupabase();
+    if (isSupabaseConfigured && sb) {
+      const { data: userRes } = await sb.auth.getUser();
+      if (!userRes.user) throw new ApiHttpError(401, "Not authenticated");
+      const [wlRes, rtRes] = await Promise.all([
+        sb.from("watchlist").select("status, is_favourite").eq("user_id", userRes.user.id),
+        sb.from("ratings").select("id", { count: "exact", head: true }).eq("user_id", userRes.user.id),
+      ]);
+      const wl = wlRes.data || [];
+      return {
+        watching: wl.filter((w) => w.status === "watching").length,
+        completed: wl.filter((w) => w.status === "completed").length,
+        planned: wl.filter((w) => w.status === "planned").length,
+        favourites: wl.filter((w) => w.is_favourite).length,
+        ratings_given: rtRes.count ?? 0,
+      };
     }
-    const list = getLocal<WatchlistEntry[]>(STORAGE_KEYS.WATCHLIST, []);
-    const ratings = getLocal<{ anime_id: number; rating: number }[]>(STORAGE_KEYS.RATINGS, []);
-    return {
-      watching: list.filter((e) => e.status === "watching").length,
-      completed: list.filter((e) => e.status === "completed").length,
-      planned: list.filter((e) => e.status === "planned").length,
-      favourites: 0,
-      ratings_given: ratings.length,
-    };
+    const backend = await apiFetch<{
+      watching: number;
+      completed: number;
+      planned: number;
+      favourites: number;
+      ratings_given: number;
+    }>("/api/users/stats", { token });
+    if (backend) return backend;
+    return { watching: 0, completed: 0, planned: 0, favourites: 0, ratings_given: 0 };
   },
 
   getWatchlist: async (token: string): Promise<WatchlistEntry[]> => {
-    if (!token.startsWith("local_")) {
-      try {
-        const backend = await apiFetch<WatchlistEntry[]>("/api/users/watchlist", { token });
-        if (backend) return backend;
-      } catch {}
+    const sb = getSupabase();
+    if (isSupabaseConfigured && sb) {
+      const { data: userRes } = await sb.auth.getUser();
+      if (!userRes.user) throw new ApiHttpError(401, "Not authenticated");
+      const { data, error } = await sb
+        .from("watchlist")
+        .select("anime_id, anime_name, status, score, genres, image_url, anime_type, aired_year, members_count")
+        .eq("user_id", userRes.user.id)
+        .order("updated_at", { ascending: false });
+      if (error) throw new Error(error.message);
+      return (data || []) as WatchlistEntry[];
     }
-    return getLocal<WatchlistEntry[]>(STORAGE_KEYS.WATCHLIST, []);
+    const backend = await apiFetch<WatchlistEntry[]>("/api/users/watchlist", { token });
+    if (backend) return backend;
+    return [];
   },
 
   addToWatchlist: async (entry: WatchlistEntry, token: string): Promise<{ success: boolean }> => {
-    if (!token.startsWith("local_")) {
-      const backend = await apiFetch<{ success: boolean }>("/api/users/watchlist", {
-        method: "POST",
-        token,
-        body: JSON.stringify(entry),
-      });
-      if (backend) return backend;
+    const sb = getSupabase();
+    if (isSupabaseConfigured && sb) {
+      const { data: userRes } = await sb.auth.getUser();
+      if (!userRes.user) throw new ApiHttpError(401, "Sign in required");
+      const { error } = await sb.from("watchlist").upsert(
+        {
+          user_id: userRes.user.id,
+          anime_id: entry.anime_id,
+          anime_name: entry.anime_name,
+          status: entry.status,
+          score: entry.score ?? null,
+          genres: entry.genres ?? null,
+          image_url: entry.image_url ?? null,
+          anime_type: entry.anime_type ?? null,
+          aired_year: entry.aired_year ?? null,
+          members_count: entry.members_count ?? null,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "user_id,anime_id" }
+      );
+      if (error) throw new Error(error.message);
+      return { success: true };
     }
-    const list = getLocal<WatchlistEntry[]>(STORAGE_KEYS.WATCHLIST, []);
-    const filtered = list.filter((e) => e.anime_id !== entry.anime_id);
-    filtered.unshift(entry);
-    setLocal(STORAGE_KEYS.WATCHLIST, filtered);
-    return { success: true };
+    const backend = await apiFetch<{ success: boolean }>("/api/users/watchlist", {
+      method: "POST",
+      token,
+      body: JSON.stringify(entry),
+    });
+    if (backend) return backend;
+    throw new Error("Sign in to a connected account to save your watchlist.");
   },
 
   removeFromWatchlist: async (anime_id: number, token: string): Promise<{ success: boolean }> => {
-    if (!token.startsWith("local_")) {
-      const backend = await apiFetch<{ success: boolean }>(`/api/users/watchlist/${anime_id}`, {
-        method: "DELETE",
-        token,
-      });
-      if (backend) return backend;
+    const sb = getSupabase();
+    if (isSupabaseConfigured && sb) {
+      const { data: userRes } = await sb.auth.getUser();
+      if (!userRes.user) throw new ApiHttpError(401, "Sign in required");
+      const { error } = await sb
+        .from("watchlist")
+        .delete()
+        .eq("user_id", userRes.user.id)
+        .eq("anime_id", anime_id);
+      if (error) throw new Error(error.message);
+      return { success: true };
     }
-    const list = getLocal<WatchlistEntry[]>(STORAGE_KEYS.WATCHLIST, []);
-    setLocal(
-      STORAGE_KEYS.WATCHLIST,
-      list.filter((e) => e.anime_id !== anime_id)
-    );
-    return { success: true };
+    const backend = await apiFetch<{ success: boolean }>(`/api/users/watchlist/${anime_id}`, {
+      method: "DELETE",
+      token,
+    });
+    if (backend) return backend;
+    throw new Error("Unable to remove from watchlist.");
   },
 
-  getRatings: async (token: string): Promise<{ anime_id: number; rating: number }[]> => {
-    if (!token.startsWith("local_")) {
-      try {
-        const backend = await apiFetch<{ anime_id: number; rating: number }[]>("/api/users/ratings", { token });
-        if (backend) return backend;
-      } catch {}
+  getRatings: async (token: string): Promise<{ anime_id: number; anime_name?: string | null; rating: number }[]> => {
+    const sb = getSupabase();
+    if (isSupabaseConfigured && sb) {
+      const { data: userRes } = await sb.auth.getUser();
+      if (!userRes.user) throw new ApiHttpError(401, "Not authenticated");
+      const { data, error } = await sb
+        .from("ratings")
+        .select("anime_id, anime_name, rating")
+        .eq("user_id", userRes.user.id)
+        .order("updated_at", { ascending: false });
+      if (error) throw new Error(error.message);
+      return (data || []).map((r) => ({
+        anime_id: Number(r.anime_id),
+        anime_name: r.anime_name,
+        rating: Number(r.rating),
+      }));
     }
-    return getLocal<{ anime_id: number; rating: number }[]>(STORAGE_KEYS.RATINGS, []);
+    const backend = await apiFetch<{ anime_id: number; rating: number }[]>("/api/users/ratings", { token });
+    if (backend) return backend;
+    return [];
   },
 
-  rateAnime: async (anime_id: number, rating: number, token: string): Promise<{ success: boolean }> => {
-    if (!token.startsWith("local_")) {
-      const backend = await apiFetch<{ success: boolean }>("/api/users/ratings", {
-        method: "POST",
-        token,
-        body: JSON.stringify({ anime_id, rating }),
-      });
-      if (backend) return backend;
+  rateAnime: async (
+    anime_id: number,
+    rating: number,
+    token: string,
+    anime_name?: string
+  ): Promise<{ success: boolean }> => {
+    const sb = getSupabase();
+    if (isSupabaseConfigured && sb) {
+      const { data: userRes } = await sb.auth.getUser();
+      if (!userRes.user) throw new ApiHttpError(401, "Sign in required");
+      const { error } = await sb.from("ratings").upsert(
+        {
+          user_id: userRes.user.id,
+          anime_id,
+          anime_name: anime_name || null,
+          rating,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "user_id,anime_id" }
+      );
+      if (error) throw new Error(error.message);
+      return { success: true };
     }
-    const ratings = getLocal<{ anime_id: number; rating: number }[]>(STORAGE_KEYS.RATINGS, []);
-    const filtered = ratings.filter((r) => r.anime_id !== anime_id);
-    filtered.push({ anime_id, rating });
-    setLocal(STORAGE_KEYS.RATINGS, filtered);
-    return { success: true };
+    const backend = await apiFetch<{ success: boolean }>("/api/users/ratings", {
+      method: "POST",
+      token,
+      body: JSON.stringify({ anime_id, rating }),
+    });
+    if (backend) return backend;
+    throw new Error("Sign in to a connected account to rate anime.");
+  },
+};
+
+// ── Achievements API (Supabase Catalog + Live Rarity) ─────────────────────────
+export const achievementsApi = {
+  getAll: async (userId?: string | null): Promise<AchievementItem[]> => {
+    const sb = getSupabase();
+    if (!isSupabaseConfigured || !sb) return [];
+
+    // 1. Prefer server-side RPC (includes trigger-verified unlocks + secret masking + live rarity)
+    try {
+      const { data, error } = await sb.rpc("get_achievements_with_rarity");
+      if (!error && Array.isArray(data)) {
+        return data.map((row: any) => ({
+          key: String(row.key),
+          title: String(row.title),
+          description: String(row.description),
+          icon: String(row.icon),
+          tier: row.tier,
+          category: String(row.category),
+          target_value: Number(row.target_value),
+          points: Number(row.points),
+          is_hidden: Boolean(row.is_hidden),
+          unlocked: Boolean(row.unlocked),
+          unlocked_at: row.unlocked_at ? String(row.unlocked_at) : null,
+          current_progress: Number(row.current_progress || 0),
+          unlock_count: Number(row.unlock_count || 0),
+          total_users: Number(row.total_users || 0),
+          rarity_pct: Number(row.rarity_pct || 0),
+        }));
+      }
+    } catch {}
+
+    // 2. Clean fallback if RPC hasn't been executed yet: read directly from tables
+    const [catalogRes, unlocksRes, profilesRes] = await Promise.all([
+      sb.from("achievements").select("*").order("sort_order", { ascending: true }),
+      sb.from("user_achievements").select("user_id, badge_key, unlocked_at"),
+      sb.from("profiles").select("id", { count: "exact", head: true }),
+    ]);
+
+    const catalog = catalogRes.data || [];
+    const unlocks = unlocksRes.data || [];
+    const totalUsers = profilesRes.count ?? 0;
+
+    let completed = 0;
+    let totalWl = 0;
+    let movies = 0;
+    let oldSchool = 0;
+    let hiddenGems = 0;
+    let ratingCount = 0;
+    let genres1 = 0;
+    let genres3 = 0;
+    let postsCount = 0;
+    let likesReceived = 0;
+
+    if (userId) {
+      const [wlRes, rtRes, postRes] = await Promise.all([
+        sb.from("watchlist").select("status, genres, anime_type, aired_year, members_count, score").eq("user_id", userId),
+        sb.from("ratings").select("id", { count: "exact", head: true }).eq("user_id", userId),
+        sb.from("community_posts").select("like_count").eq("user_id", userId),
+      ]);
+      const wl = wlRes.data || [];
+      totalWl = wl.length;
+      const done = wl.filter((w) => w.status === "completed");
+      completed = done.length;
+      movies = done.filter((w) => String(w.anime_type || "").toUpperCase() === "MOVIE").length;
+      oldSchool = done.filter((w) => w.aired_year != null && w.aired_year < 2005).length;
+      hiddenGems = done.filter(
+        (w) => w.members_count != null && w.members_count < 50000 && Number(w.score || 0) >= 7.5
+      ).length;
+      const gCounts: Record<string, number> = {};
+      for (const w of done) {
+        for (const raw of String(w.genres || "").split(",")) {
+          const g = raw.trim().toLowerCase();
+          if (g && g !== "unknown") gCounts[g] = (gCounts[g] || 0) + 1;
+        }
+      }
+      genres1 = Object.values(gCounts).filter((c) => c >= 1).length;
+      genres3 = Object.values(gCounts).filter((c) => c >= 3).length;
+      ratingCount = rtRes.count ?? 0;
+      const posts = postRes.data || [];
+      postsCount = posts.length;
+      likesReceived = posts.reduce((acc, p) => acc + Number(p.like_count || 0), 0);
+    }
+
+    const unlockCountByKey: Record<string, number> = {};
+    const myUnlockByKey: Record<string, string> = {};
+    for (const u of unlocks) {
+      unlockCountByKey[u.badge_key] = (unlockCountByKey[u.badge_key] || 0) + 1;
+      if (userId && u.user_id === userId) {
+        myUnlockByKey[u.badge_key] = u.unlocked_at;
+      }
+    }
+
+    return catalog.map((a: any) => {
+      const unlocked = Boolean(myUnlockByKey[a.key]);
+      const count = unlockCountByKey[a.key] || 0;
+      let progress = 0;
+      switch (a.key) {
+        case "first_step":
+        case "season_veteran":
+        case "otaku_centurion":
+        case "master_lexicon":
+        case "anime_deity":
+          progress = completed;
+          break;
+        case "taste_maker":
+          progress = totalWl;
+          break;
+        case "movie_buff":
+          progress = movies;
+          break;
+        case "old_school":
+          progress = oldSchool;
+          break;
+        case "pioneer_hidden":
+          progress = hiddenGems;
+          break;
+        case "first_verdict":
+        case "tough_critic":
+        case "grand_archivist":
+        case "iron_critic":
+        case "omniscient_hidden":
+          progress = ratingCount;
+          break;
+        case "genre_nomad":
+          progress = genres1;
+          break;
+        case "polymath":
+          progress = genres3;
+          break;
+        case "voice_of_guild":
+          progress = postsCount;
+          break;
+        case "beloved_reviewer":
+          progress = likesReceived;
+          break;
+      }
+      const isMasked = Boolean(a.is_hidden) && !unlocked;
+      return {
+        key: a.key,
+        title: isMasked ? "???" : a.title,
+        description: isMasked ? "Hidden Achievement — discover the secret to unlock." : a.description,
+        icon: isMasked ? "🔒" : a.icon,
+        tier: a.tier,
+        category: a.category,
+        target_value: Number(a.target_value),
+        points: Number(a.points),
+        is_hidden: Boolean(a.is_hidden),
+        unlocked,
+        unlocked_at: myUnlockByKey[a.key] || null,
+        current_progress: Math.min(Number(a.target_value), progress),
+        unlock_count: count,
+        total_users: totalUsers,
+        rarity_pct: totalUsers > 0 ? Math.round((count / totalUsers) * 1000) / 10 : 0,
+      };
+    });
   },
 };
 
@@ -2643,6 +2867,26 @@ export interface NotificationItem {
 
 export const notificationsApi = {
   getAll: async (token?: string | null): Promise<NotificationItem[] | null> => {
+    const sb = getSupabase();
+    if (isSupabaseConfigured && sb && token) {
+      const { data: userRes } = await sb.auth.getUser();
+      if (!userRes.user) return null;
+      const { data, error } = await sb
+        .from("notifications")
+        .select("id, type, actor_username, text, is_read, created_at")
+        .eq("user_id", userRes.user.id)
+        .order("created_at", { ascending: false })
+        .limit(50);
+      if (error) return null;
+      return (data || []).map((row) => ({
+        id: String(row.id),
+        type: String(row.type || "system"),
+        user: String(row.actor_username || "AnimeLexicon"),
+        text: String(row.text || ""),
+        time: new Date(row.created_at).toLocaleString(),
+        is_read: Boolean(row.is_read),
+      }));
+    }
     if (!token || token.startsWith("local_")) return null;
     try {
       const backend = await apiFetch<NotificationItem[]>("/api/notifications", { token });
@@ -2652,6 +2896,11 @@ export const notificationsApi = {
   },
 
   markRead: async (id: string, token: string): Promise<boolean> => {
+    const sb = getSupabase();
+    if (isSupabaseConfigured && sb) {
+      const { error } = await sb.from("notifications").update({ is_read: true }).eq("id", id);
+      return !error;
+    }
     if (token.startsWith("local_")) return false;
     const res = await apiFetch<{ success: boolean }>(`/api/notifications/${encodeURIComponent(id)}/read`, {
       method: "POST",
@@ -2661,6 +2910,16 @@ export const notificationsApi = {
   },
 
   markAllRead: async (token: string): Promise<boolean> => {
+    const sb = getSupabase();
+    if (isSupabaseConfigured && sb) {
+      const { data: userRes } = await sb.auth.getUser();
+      if (!userRes.user) return false;
+      const { error } = await sb
+        .from("notifications")
+        .update({ is_read: true })
+        .eq("user_id", userRes.user.id);
+      return !error;
+    }
     if (token.startsWith("local_")) return false;
     const res = await apiFetch<{ success: boolean }>("/api/notifications/read-all", {
       method: "POST",

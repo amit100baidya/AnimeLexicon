@@ -20,22 +20,30 @@ export function AuthModal({ mode, onClose, onSwitch }: Props) {
   const [showPass, setShowPass] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [infoMessage, setInfoMessage] = useState("");
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
+    setInfoMessage("");
     setLoading(true);
     try {
       if (mode === "login") {
         await login(email, password);
         trackLogin("email");
         toast.success("Welcome back to AnimeLexicon! 🎌");
+        onClose();
       } else {
-        await register(email, password, username);
+        const res = await register(email, password, username);
         trackSignup("email");
-        toast.success("Welcome to AnimeLexicon! 🎌");
+        if (res?.needsEmailConfirm) {
+          setInfoMessage("Account created! Check your email to confirm your address, then sign in.");
+          onSwitch("login");
+        } else {
+          toast.success("Welcome to AnimeLexicon! 🎌");
+          onClose();
+        }
       }
-      onClose();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Authentication failed");
     } finally {
@@ -129,6 +137,12 @@ export function AuthModal({ mode, onClose, onSwitch }: Props) {
                   {showPass ? <EyeOff size={18} /> : <Eye size={18} />}
                 </button>
               </div>
+
+              {infoMessage && (
+                <p className="text-xs text-emerald-300 text-center bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-4 py-2">
+                  {infoMessage}
+                </p>
+              )}
 
               {error && (
                 <p className="text-xs text-red-400 text-center bg-red-500/10 border border-red-500/20 rounded-xl px-4 py-2">

@@ -14,26 +14,66 @@ import {
   Loader2,
   X,
   Trash2,
+  Trophy,
+  Lock,
+  Cloud,
+  LogOut,
+  Users,
 } from "lucide-react";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from "recharts";
 import { useAuth } from "@/lib/auth";
-import { userApi, WatchlistEntry } from "@/lib/api";
+import { userApi, achievementsApi, WatchlistEntry, AchievementItem } from "@/lib/api";
 import { avatarInitials, cn } from "@/lib/utils";
 import toast from "react-hot-toast";
 
 const CHART_COLORS = ["#e91e63", "#7c3aed", "#06b6d4", "#f59e0b", "#10b981", "#f97316", "#38bdf8"];
 const AVATAR_SWATCHES = ["#e91e63", "#7c3aed", "#06b6d4", "#10b981", "#f59e0b", "#ef4444", "#3b82f6"];
 
+const TIER_STYLES: Record<string, { label: string; border: string; badge: string; bar: string }> = {
+  common: {
+    label: "Common",
+    border: "border-slate-500/40",
+    badge: "bg-slate-500/20 text-slate-300 border-slate-500/30",
+    bar: "bg-slate-400",
+  },
+  rare: {
+    label: "Rare",
+    border: "border-sky-500/40",
+    badge: "bg-sky-500/20 text-sky-300 border-sky-500/40",
+    bar: "bg-sky-400",
+  },
+  epic: {
+    label: "Epic",
+    border: "border-purple-500/50",
+    badge: "bg-purple-500/20 text-purple-300 border-purple-500/40",
+    bar: "bg-purple-400",
+  },
+  legendary: {
+    label: "Legendary",
+    border: "border-amber-500/60",
+    badge: "bg-amber-500/20 text-amber-300 border-amber-500/40",
+    bar: "bg-amber-400",
+  },
+  mythic: {
+    label: "Mythic",
+    border: "border-rose-500/70",
+    badge: "bg-gradient-to-r from-rose-500/30 to-amber-500/30 text-rose-200 border-rose-400/50",
+    bar: "bg-gradient-to-r from-rose-500 via-pink-400 to-amber-400",
+  },
+};
+
 function ProfileContent() {
-  const { user, token, updateUser } = useAuth();
+  const { user, token, isLoading: authLoading, updateUser, logout } = useAuth();
   const searchParams = useSearchParams();
   const initialTab = searchParams.get("tab") || "overview";
   const [activeTab, setActiveTab] = useState<string>(initialTab);
   const [watchlistFilter, setWatchlistFilter] = useState<string>("all");
+  const [tierFilter, setTierFilter] = useState<string>("all");
 
   const [loading, setLoading] = useState(false);
   const [watchlist, setWatchlist] = useState<WatchlistEntry[]>([]);
-  const [ratings, setRatings] = useState<{ anime_id: number; rating: number }[]>([]);
+  const [ratings, setRatings] = useState<{ anime_id: number; anime_name?: string | null; rating: number }[]>([]);
+  const [achievements, setAchievements] = useState<AchievementItem[]>([]);
   const [stats, setStats] = useState({
     watching: 0,
     completed: 0,
@@ -54,24 +94,10 @@ function ProfileContent() {
   }, [searchParams]);
 
   useEffect(() => {
-    if (!token) {
-      // Load guest watchlist if present
-      try {
-        const saved = localStorage.getItem("animelexicon_guest_watchlist");
-        if (saved) {
-          const parsed: WatchlistEntry[] = JSON.parse(saved);
-          if (Array.isArray(parsed)) {
-            setWatchlist(parsed);
-            setStats({
-              watching: parsed.filter((w) => w.status === "watching").length,
-              completed: parsed.filter((w) => w.status === "completed").length,
-              planned: parsed.filter((w) => w.status === "planned").length,
-              favourites: 0,
-              ratings_given: 0,
-            });
-          }
-        }
-      } catch {}
+    if (!token || !user) {
+      setWatchlist([]);
+      setRatings([]);
+      setAchievements([]);
       return;
     }
 
@@ -81,11 +107,13 @@ function ProfileContent() {
       userApi.getWatchlist(token).catch(() => []),
       userApi.getRatings(token).catch(() => []),
       userApi.getStats(token).catch(() => null),
+      achievementsApi.getAll(user.id).catch(() => []),
     ])
-      .then(([wl, rt, st]) => {
+      .then(([wl, rt, st, ach]) => {
         if (!active) return;
         setWatchlist(wl);
         setRatings(rt);
+        setAchievements(ach);
         if (st) {
           setStats(st);
         } else {
@@ -105,7 +133,7 @@ function ProfileContent() {
     return () => {
       active = false;
     };
-  }, [token]);
+  }, [token, user]);
 
   const genreStatsData = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -135,6 +163,12 @@ function ProfileContent() {
     return (sum / ratings.length).toFixed(1);
   }, [ratings]);
 
+  const totalPoints = useMemo(
+    () => achievements.filter((a) => a.unlocked).reduce((acc, a) => acc + a.points, 0),
+    [achievements]
+  );
+  const unlockedCount = useMemo(() => achievements.filter((a) => a.unlocked).length, [achievements]);
+  const level = Math.max(1, Math.floor(totalPoints / 100) + 1);
   const topGenre = genreStatsData[0]?.name || "—";
 
   const ratingById = useMemo(() => {
@@ -154,66 +188,57 @@ function ProfileContent() {
     return item.status === watchlistFilter;
   });
 
+  const filteredAchievements = achievements.filter((a) => {
+    if (tierFilter === "all") return true;
+    if (tierFilter === "unlocked") return a.unlocked;
+    return a.tier === tierFilter;
+  });
+
   const handleStatusChange = async (entry: WatchlistEntry, status: "watching" | "completed" | "planned") => {
+    if (!token || !user) return;
     const updated = { ...entry, status };
-    if (token) {
-      try {
-        await userApi.addToWatchlist(updated, token);
-      } catch {
-        toast.error("Failed to update status");
-        return;
-      }
+    try {
+      await userApi.addToWatchlist(updated, token);
+      setWatchlist((prev) => {
+        const next = prev.map((w) => (w.anime_id === entry.anime_id ? updated : w));
+        setStats((s) => ({
+          ...s,
+          watching: next.filter((w) => w.status === "watching").length,
+          completed: next.filter((w) => w.status === "completed").length,
+          planned: next.filter((w) => w.status === "planned").length,
+        }));
+        return next;
+      });
+      achievementsApi.getAll(user.id).then(setAchievements).catch(() => {});
+      toast.success(`Moved "${entry.anime_name}" to ${status}`);
+    } catch {
+      toast.error("Failed to update status");
     }
-    setWatchlist((prev) => {
-      const next = prev.map((w) => (w.anime_id === entry.anime_id ? updated : w));
-      if (!token) {
-        try {
-          localStorage.setItem("animelexicon_guest_watchlist", JSON.stringify(next));
-        } catch {}
-      }
-      setStats((s) => ({
-        ...s,
-        watching: next.filter((w) => w.status === "watching").length,
-        completed: next.filter((w) => w.status === "completed").length,
-        planned: next.filter((w) => w.status === "planned").length,
-      }));
-      return next;
-    });
-    toast.success(`Moved "${entry.anime_name}" to ${status}`);
   };
 
   const handleRemove = async (anime_id: number) => {
-    if (token) {
-      try {
-        await userApi.removeFromWatchlist(anime_id, token);
-      } catch {
-        toast.error("Failed to remove item");
-        return;
-      }
+    if (!token || !user) return;
+    try {
+      await userApi.removeFromWatchlist(anime_id, token);
+      setWatchlist((prev) => {
+        const next = prev.filter((w) => w.anime_id !== anime_id);
+        setStats((s) => ({
+          ...s,
+          watching: next.filter((w) => w.status === "watching").length,
+          completed: next.filter((w) => w.status === "completed").length,
+          planned: next.filter((w) => w.status === "planned").length,
+        }));
+        return next;
+      });
+      achievementsApi.getAll(user.id).then(setAchievements).catch(() => {});
+      toast.success("Removed from watchlist");
+    } catch {
+      toast.error("Failed to remove item");
     }
-    setWatchlist((prev) => {
-      const next = prev.filter((w) => w.anime_id !== anime_id);
-      if (!token) {
-        try {
-          localStorage.setItem("animelexicon_guest_watchlist", JSON.stringify(next));
-        } catch {}
-      }
-      setStats((s) => ({
-        ...s,
-        watching: next.filter((w) => w.status === "watching").length,
-        completed: next.filter((w) => w.status === "completed").length,
-        planned: next.filter((w) => w.status === "planned").length,
-      }));
-      return next;
-    });
-    toast.success("Removed from watchlist");
   };
 
   const openEditModal = () => {
-    if (!token || !user) {
-      toast.error("Sign in to edit your profile!");
-      return;
-    }
+    if (!token || !user) return;
     setEditName(user.username);
     setEditColor(user.avatar_color || "#e91e63");
     setEditOpen(true);
@@ -238,12 +263,114 @@ function ProfileContent() {
     }
   };
 
-  const badges = [
-    { title: "Starter", desc: "Added 1+ anime to watchlist", icon: "🎌", unlocked: watchlist.length >= 1 },
-    { title: "Completionist", desc: "Completed 5+ series", icon: "🏆", unlocked: stats.completed >= 5 },
-    { title: "Critic", desc: "Rated 3+ titles", icon: "⭐", unlocked: ratings.length >= 3 },
-    { title: "Genre Explorer", desc: "Tracked 4+ different genres", icon: "🧭", unlocked: genreStatsData.length >= 4 },
-  ];
+  const renderAchievementCard = (a: AchievementItem) => {
+    const style = TIER_STYLES[a.tier] || TIER_STYLES.common;
+    const pct = a.target_value > 0 ? Math.min(100, Math.round((a.current_progress / a.target_value) * 100)) : 0;
+    const rarityLabel =
+      a.unlock_count === 0
+        ? "0% — Be the first!"
+        : `${a.unlock_count} ${a.unlock_count === 1 ? "user" : "users"} • ${a.rarity_pct}%`;
+
+    return (
+      <div
+        key={a.key}
+        className={cn(
+          "p-4 rounded-2xl border bg-[var(--bg-card)] flex flex-col justify-between gap-3 transition-all",
+          a.unlocked ? style.border : "border-[var(--border)] opacity-80"
+        )}
+      >
+        <div className="space-y-2">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="text-2xl shrink-0">{a.icon}</div>
+              <div className="min-w-0">
+                <div className="font-bold text-xs text-[var(--text-primary)] truncate">
+                  {a.title} {a.unlocked ? "✓" : ""}
+                </div>
+                <span className={cn("inline-block mt-0.5 px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase border", style.badge)}>
+                  {style.label} • {a.points} pts
+                </span>
+              </div>
+            </div>
+          </div>
+          <p className="text-[11px] text-[var(--text-muted)] leading-snug">{a.description}</p>
+        </div>
+
+        <div className="space-y-1.5">
+          {!a.is_hidden || a.unlocked ? (
+            <>
+              <div className="flex items-center justify-between text-[10px] font-mono text-[var(--text-secondary)]">
+                <span>
+                  {a.current_progress.toLocaleString()} / {a.target_value.toLocaleString()}
+                </span>
+                <span>{pct}%</span>
+              </div>
+              <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                <div className={cn("h-full rounded-full transition-all", style.bar)} style={{ width: `${pct}%` }} />
+              </div>
+            </>
+          ) : (
+            <div className="text-[10px] font-mono text-[var(--text-muted)]">Secret progress hidden</div>
+          )}
+
+          <div className="flex items-center justify-between pt-1.5 border-t border-[var(--border)]/60 text-[10px] text-[var(--text-muted)]">
+            <span className="flex items-center gap-1">
+              <Users className="w-3 h-3" /> {rarityLabel}
+            </span>
+            {a.unlocked && a.unlocked_at && (
+              <span className="text-emerald-400 font-semibold">Unlocked</span>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  if (authLoading) {
+    return (
+      <div className="min-h-screen pt-28 flex items-center justify-center text-xs text-[var(--text-muted)] gap-2">
+        <Loader2 className="w-4 h-4 animate-spin text-[var(--primary)]" /> Loading profile...
+      </div>
+    );
+  }
+
+  // Strictly account-gated: no fake Guest Explorer preview
+  if (!user || !token) {
+    return (
+      <div className="min-h-screen pt-24 pb-16 px-4 flex items-center justify-center bg-[var(--bg-dark)]">
+        <div className="max-w-md w-full glass-strong border border-[var(--border)] rounded-3xl p-8 text-center space-y-5 shadow-2xl">
+          <div className="w-14 h-14 rounded-2xl bg-[var(--primary-glow)] border border-[var(--primary)]/40 flex items-center justify-center mx-auto">
+            <Lock className="w-7 h-7 text-[var(--primary)]" />
+          </div>
+          <div className="space-y-2">
+            <h1 className="font-display font-extrabold text-2xl text-[var(--text-primary)]">
+              Sign In to View Your Profile
+            </h1>
+            <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+              Access your cloud-synced watchlist, ratings, genre analytics, and rare server-verified achievements across every device.
+            </p>
+          </div>
+          <div className="flex items-center justify-center gap-2 text-[11px] text-sky-400">
+            <Cloud className="w-4 h-4" /> Synced with Supabase
+          </div>
+          <div className="flex flex-col sm:flex-row gap-3 pt-2">
+            <Link
+              href="/login?next=/profile"
+              className="flex-1 py-3 rounded-xl bg-gradient-to-r from-[var(--primary)] to-[var(--secondary)] text-white text-xs font-bold shadow-md hover:shadow-lg transition-all"
+            >
+              Sign In
+            </Link>
+            <Link
+              href="/login?mode=register&next=/profile"
+              className="flex-1 py-3 rounded-xl glass border border-[var(--border)] text-[var(--text-primary)] text-xs font-bold hover:bg-[var(--bg-card-hover)] transition-all"
+            >
+              Create Account
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen pt-20 pb-16 bg-[var(--bg-dark)]">
@@ -261,23 +388,23 @@ function ProfileContent() {
               <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-2xl p-1 bg-gradient-to-br from-[var(--primary)] via-[var(--secondary)] to-[var(--accent)] shadow-2xl shrink-0">
                 <div
                   className="w-full h-full rounded-xl flex items-center justify-center text-white font-black text-2xl sm:text-3xl shadow-inner"
-                  style={{ background: user?.avatar_color || "#e91e63" }}
+                  style={{ background: user.avatar_color || "#e91e63" }}
                 >
-                  {avatarInitials(user?.username || "Guest")}
+                  {avatarInitials(user.username)}
                 </div>
               </div>
 
               <div className="space-y-1">
                 <div className="flex items-center gap-2 flex-wrap">
                   <h1 className="font-display font-extrabold text-2xl sm:text-3xl text-[var(--text-primary)]">
-                    {user?.username || "Guest Explorer"}
+                    {user.username}
                   </h1>
                   <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-[var(--primary-glow)] text-[var(--primary)] border border-[var(--primary)]/40">
-                    {user ? "⚡ Member" : "Preview"}
+                    Lv. {level} • {totalPoints} pts
                   </span>
                 </div>
                 <p className="text-xs text-[var(--text-muted)]">
-                  {stats.completed} Completed • {stats.watching} Watching • {stats.planned} Planned • {ratings.length} Rated
+                  {stats.completed} Completed • {stats.watching} Watching • {stats.planned} Planned • {ratings.length} Rated • {unlockedCount}/{achievements.length} Badges
                 </p>
               </div>
             </div>
@@ -289,16 +416,24 @@ function ProfileContent() {
               >
                 <Settings className="w-4 h-4" /> Edit Profile
               </button>
+              <button
+                onClick={() => logout()}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl glass border border-[var(--border)] text-xs font-bold text-red-400 hover:bg-red-500/10 transition-all"
+                title="Sign out"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
             </div>
           </div>
         </div>
 
-        {/* NAVIGATION TABS */}
+        {/* NAVIGATION TABS (clean single icons — no duplicate emoji!) */}
         <div className="flex items-center gap-2 border-b border-[var(--border)] pb-3 mb-8 overflow-x-auto">
           {[
-            { id: "overview", label: "📊 Taste Analytics & Overview", icon: <BarChart2 className="w-4 h-4" /> },
-            { id: "watchlist", label: `🔖 My Watchlist (${watchlist.length})`, icon: <Bookmark className="w-4 h-4" /> },
-            { id: "ratings", label: `⭐ My Ratings (${ratings.length})`, icon: <Star className="w-4 h-4" /> },
+            { id: "overview", label: "Taste Analytics", icon: <BarChart2 className="w-4 h-4" /> },
+            { id: "watchlist", label: `My Watchlist (${watchlist.length})`, icon: <Bookmark className="w-4 h-4" /> },
+            { id: "ratings", label: `My Ratings (${ratings.length})`, icon: <Star className="w-4 h-4" /> },
+            { id: "achievements", label: `Achievements (${unlockedCount}/${achievements.length})`, icon: <Trophy className="w-4 h-4" /> },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -322,7 +457,7 @@ function ProfileContent() {
           </div>
         )}
 
-        {/* TAB 1: OVERVIEW & TASTE ANALYTICS */}
+        {/* TAB 1: OVERVIEW */}
         {!loading && activeTab === "overview" && (
           <div className="space-y-8">
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
@@ -348,7 +483,7 @@ function ProfileContent() {
                   Anime Genre Preferences
                 </h3>
                 <p className="text-xs text-[var(--text-muted)] mb-4">
-                  Computed live from your watchlist entries
+                  Computed live from your synced watchlist
                 </p>
 
                 {genreStatsData.length === 0 ? (
@@ -402,46 +537,40 @@ function ProfileContent() {
               </div>
 
               <div className="lg:col-span-6 glass rounded-3xl border border-[var(--border)] p-6 shadow-md space-y-4">
-                <h3 className="font-display font-bold text-base text-[var(--text-primary)] mb-1">
-                  Achievements
-                </h3>
-                <p className="text-xs text-[var(--text-muted)]">
-                  Unlocked automatically from your AnimeLexicon activity
-                </p>
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="font-display font-bold text-base text-[var(--text-primary)]">
+                      Achievements Showcase
+                    </h3>
+                    <p className="text-xs text-[var(--text-muted)]">
+                      {unlockedCount} / {achievements.length} unlocked • {totalPoints} pts
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => setActiveTab("achievements")}
+                    className="text-xs font-bold text-[var(--primary)] hover:underline"
+                  >
+                    View all →
+                  </button>
+                </div>
 
-                <div className="grid grid-cols-2 gap-3 pt-2">
-                  {badges.map((b) => (
-                    <div
-                      key={b.title}
-                      className={cn(
-                        "p-3.5 rounded-2xl border transition-colors",
-                        b.unlocked
-                          ? "bg-[var(--primary-glow)]/20 border-[var(--primary)]/40"
-                          : "bg-[var(--bg-card)] border-[var(--border)] opacity-60"
-                      )}
-                    >
-                      <div className="text-2xl mb-1">{b.icon}</div>
-                      <div className="font-bold text-xs text-[var(--text-primary)]">
-                        {b.title} {b.unlocked ? "✓" : ""}
-                      </div>
-                      <div className="text-[10px] text-[var(--text-muted)]">{b.desc}</div>
-                    </div>
-                  ))}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {achievements.slice(0, 4).map(renderAchievementCard)}
                 </div>
               </div>
             </div>
           </div>
         )}
 
-        {/* TAB 2: WATCHLIST MANAGER */}
+        {/* TAB 2: WATCHLIST */}
         {!loading && activeTab === "watchlist" && (
           <div className="space-y-6">
             <div className="flex items-center gap-2 flex-wrap">
               {[
                 { id: "all", label: "All Titles" },
-                { id: "watching", label: "📺 Currently Watching" },
-                { id: "completed", label: "✅ Completed" },
-                { id: "planned", label: "🔖 Plan to Watch" },
+                { id: "watching", label: "Watching" },
+                { id: "completed", label: "Completed" },
+                { id: "planned", label: "Plan to Watch" },
               ].map((f) => (
                 <button
                   key={f.id}
@@ -533,7 +662,7 @@ function ProfileContent() {
             <h3 className="font-bold text-sm text-[var(--text-primary)]">Your Anime Ratings</h3>
             {ratings.length === 0 ? (
               <div className="text-center py-8 text-xs text-[var(--text-muted)] space-y-2">
-                <p>{token ? "You haven't rated any anime yet." : "Sign in to sync and view your ratings."}</p>
+                <p>You haven&apos;t rated any anime yet.</p>
                 <Link href="/explore" className="text-[var(--primary)] font-bold hover:underline">
                   Browse anime to rate →
                 </Link>
@@ -549,13 +678,72 @@ function ProfileContent() {
                       href={`/anime/${r.anime_id}`}
                       className="font-bold text-xs text-[var(--text-primary)] hover:text-[var(--primary)]"
                     >
-                      {watchlistNameById[r.anime_id] || `Anime #${r.anime_id}`}
+                      {r.anime_name || watchlistNameById[r.anime_id] || `Anime #${r.anime_id}`}
                     </Link>
                     <span className="flex items-center gap-1 text-xs font-bold text-amber-400">
                       <Star className="w-3.5 h-3.5 fill-current" /> {r.rating}/10
                     </span>
                   </div>
                 ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 4: ACHIEVEMENTS (WITH LIVE RARITY) */}
+        {!loading && activeTab === "achievements" && (
+          <div className="space-y-6">
+            <div className="glass rounded-3xl border border-[var(--border)] p-5 flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h3 className="font-display font-bold text-lg text-[var(--text-primary)]">
+                  Achievements &amp; Rarity
+                </h3>
+                <p className="text-xs text-[var(--text-muted)]">
+                  Completion counts only marked &quot;Completed&quot; shows. Rarity is calculated live across all AnimeLexicon members.
+                </p>
+              </div>
+              <div className="flex items-center gap-3 text-xs font-bold">
+                <span className="px-3 py-1.5 rounded-xl bg-[var(--primary-glow)] text-[var(--primary)] border border-[var(--primary)]/40">
+                  Lv. {level} • {totalPoints} pts
+                </span>
+                <span className="px-3 py-1.5 rounded-xl glass border border-[var(--border)] text-[var(--text-primary)]">
+                  {unlockedCount} / {achievements.length} Unlocked
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              {[
+                { id: "all", label: "All" },
+                { id: "unlocked", label: "Unlocked" },
+                { id: "common", label: "Common" },
+                { id: "rare", label: "Rare" },
+                { id: "epic", label: "Epic" },
+                { id: "legendary", label: "Legendary" },
+                { id: "mythic", label: "Mythic" },
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  onClick={() => setTierFilter(t.id)}
+                  className={cn(
+                    "px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all",
+                    tierFilter === t.id
+                      ? "bg-[var(--primary)] text-white shadow-sm"
+                      : "glass text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  )}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+
+            {filteredAchievements.length === 0 ? (
+              <div className="glass rounded-3xl border border-[var(--border)] p-12 text-center text-xs text-[var(--text-muted)]">
+                No achievements match this filter yet.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {filteredAchievements.map(renderAchievementCard)}
               </div>
             )}
           </div>
